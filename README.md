@@ -27,7 +27,9 @@ npm install --save-dev typescript-email-parser
 
 This project is a library for converting emails represented as strings into typed object that can be used by code. It supports Typescript.
 
-It is a complete implementation of the [RFC5322](https://datatracker.ietf.org/doc/html/rfc5322#section-4.1) standard, for the specification of the structure of internet messages (i.e. emails).
+It is a complete implementation of the [RFC5322](https://datatracker.ietf.org/doc/html/rfc5322#section-4.1) standard, for the specification of the structure of internet messages (i.e. emails), including the obsolete ("legacy") grammar from § 4.
+
+In addition to the strict RFC5322 header grammar, the library parses message bodies into their full MIME structure ([RFC2045](https://datatracker.ietf.org/doc/html/rfc2045)–RFC2049): nested multipart trees, base64 and quoted-printable transfer encodings, charset decoding (including RFC2047 encoded words and RFC2231 parameters), nested `message/rfc822` parts, and attachment/body classification. The body parser's API and behavior follow [Stalwart Labs' `mail-parser`](https://github.com/stalwartlabs/mail-parser), and it is tested against mail-parser's own message corpus for byte-exact agreement on the parsed MIME structure.
 
 ## How to use
 
@@ -83,6 +85,34 @@ export class Email {
 
 Having every field be optional allows emails that are in various states of completion to be validly parsed, and conforms more closely to the rfc5322 spec's grammar.
 
+### Body parsing (MIME)
+
+`Email.parse` also exposes the parsed MIME structure of the body via the `message` property, and the underlying `MessageParser` can be used directly. The API mirrors [stalwartlabs/mail-parser](https://github.com/stalwartlabs/mail-parser):
+
+```typescript
+import { Email, MessageParser } from 'typescript-email-parser'
+import { readFileSync } from 'fs'
+
+let email = Email.parse(readFileSync('./hello.eml', 'latin1'))!
+let message = email.message!          // parsed MIME structure
+
+// Or parse tolerantly without the strict RFC5322 header grammar:
+// let message = new MessageParser().parse(readFileSync('./hello.eml'))!
+
+message.body_text(0)                  // decoded plain text body (converted from HTML if necessary)
+message.body_html(0)                  // decoded HTML body (converted from text if necessary)
+message.attachment_count()            // number of attachments
+message.attachment(0)?.attachment_name()
+message.attachment(0)?.content_type()
+message.parts                         // all MIME parts; part ids in html_body,
+                                      // text_body and attachments index into it
+```
+
+`MessageParser.parse` accepts a `Uint8Array` or a string, never throws, and makes a best effort on malformed messages (mirroring mail-parser's recovery behavior). Notes:
+
+- Reading files with `'latin1'` (or passing a `Uint8Array`) preserves raw bytes so charset decoding is exact; part offsets always refer to those raw bytes.
+- Within `message.headers()`, Content-Type, Content-Disposition, Content-ID, Content-Transfer-Encoding and similar MIME fields are fully parsed. Address, date and Received headers are currently kept as raw text there — use the typed `Email` fields for those.
+- `htmlToText` supports the common named HTML entities plus all numeric character references.
 
 ## FAQ
 
@@ -106,7 +136,7 @@ Also, as mentioned in point 2, that it's common for the the last `CRLF` to be le
 This is a new project and contributions are always welcome, just file an issue or open a PR. Things that are needed:
 
 1. Help writing more tests
-2. Parsing the body of the email into structured chunks, i.e. for multipart messages according to [RFC2045](https://datatracker.ietf.org/doc/html/rfc2045)
+2. Full mail-parser parity for header values inside the MIME layer (typed address, date and Received values; the strict RFC5322 `Email` fields already cover these)
 3. More granular functionality and convenience methods
 4. Maybe a streaming version of this same project?
 5. Refinement of the "rewriter" and that whole process

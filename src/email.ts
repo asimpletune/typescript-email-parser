@@ -1,4 +1,5 @@
 import { ASTNodeIntf, ASTKinds as K, Parser, addr_spec, address, address_list, address_list_1, date_time, day_of_week, fields_$0, fields_$1, group, hour, mailbox, mailbox_list, message, message_$1, minute, name_addr, obs_addr_list, obs_fields, parse, path, received, received_token, second, trace, year, zone } from './email.parser'
+import { Message, MessageParser } from './mime'
 export class Email {
 
   prepended?: PrependedFieldBlock[]
@@ -18,7 +19,18 @@ export class Email {
   keywords?: string[][]
   optional_fields?: OptionalField[]
 
+  /**
+   *  Raw body.
+   *  See `message` for the parsed MIME structure of the body.
+   */
   body?: string
+
+  /**
+   *  The message's parsed MIME structure: multipart tree, decoded text and
+   *  HTML bodies, and attachments. See `Message` for the accessors, e.g.
+   *  `email.message.body_text(0)` or `email.message.attachment_parts()`.
+   */
+  message?: Message
 
   /* ... */
   constructor(ast: message) {
@@ -42,7 +54,11 @@ export class Email {
   }
 
   static parse(emailStr: string): Email | undefined {
-    try { return new Email(parse(emailStr).ast!) }
+    try {
+      let email: Email = new Email(parse(emailStr).ast!)
+      email.message = new MessageParser().parse(emailStr)
+      return email
+    }
     catch (error) { return undefined }
   }
   static parseHeaders(input: string): NonprependedFields | undefined {

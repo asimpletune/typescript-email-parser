@@ -1,2 +1,5 @@
 package-lock.json -diff
 *.parser.ts -diff
+# Test messages and expected outputs are byte-exact fixtures: never convert line endings
+test/resources/eml/** -text
+test/resources/content_type.json -text

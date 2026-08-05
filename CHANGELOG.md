@@ -1,5 +1,16 @@
 Changelog
 
+Unreleased
+
+- add MIME body parsing (RFC2045-RFC2049) with an API modeled on
+  stalwartlabs/mail-parser: multipart trees, base64/quoted-printable
+  decoding, charset decoding (RFC2047 encoded words, RFC2231 parameters),
+  nested message/rfc822 parts, text/html body and attachment classification
+- expose the parsed MIME structure as `email.message` and export
+  `MessageParser`, `Message`, `MessagePart` and friends
+- test against mail-parser's message corpus (108 messages, LF and CRLF
+  forms) with byte-exact agreement on the parsed body structure
+
 v1.0.2 (2023-06-29)
 
 - polish wording in README and fix some typos
