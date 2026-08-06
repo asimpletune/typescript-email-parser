@@ -67,7 +67,8 @@ describe('fields', () => {
 })
 
 describe('body', () => {
-  expect(email.body).toBe('\r\n' +
+  test('raw body is available through the MIME structure', () => {
+    expect(email.message?.raw_body_text()).toBe('\r\n' +
     '\r\n' +
     '--Apple-Mail=_34F098F6-D5B7-4B8B-8443-7EC0348A5A0E\r\n' +
     'Content-Transfer-Encoding: 7bit\r\n' +
@@ -91,4 +92,5 @@ describe('body', () => {
     '\r\n' +
     '<br></div></body></html>\r\n' +
     '--Apple-Mail=_34F098F6-D5B7-4B8B-8443-7EC0348A5A0E--')
+  })
 })

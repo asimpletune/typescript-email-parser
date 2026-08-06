@@ -20,15 +20,6 @@ export class Email {
   optional_fields?: OptionalField[]
 
   /**
-   *  Raw body: everything after the blank line that ends the headers.
-   *
-   *  Derived on access from `message`, so it costs nothing until it is read
-   *  and always agrees with the parsed MIME structure. See `message` for the
-   *  transfer-decoded and charset-decoded body.
-   */
-  body?: string
-
-  /**
    *  The message's parsed MIME structure: multipart tree, decoded text and
    *  HTML bodies, and attachments. See `Message` for the accessors, e.g.
    *  `email.message.body_text(0)` or `email.message.attachment_parts()`.
@@ -52,27 +43,9 @@ export class Email {
     try {
       let email: Email = new Email(parse(emailStr).ast!)
       email.message = new MessageParser().parse(emailStr)
-      Email.defineBody(email)
       return email
     }
     catch (error) { return undefined }
-  }
-
-  /**
-   * Installs the lazy `body` accessor.
-   *
-   * The constructor returns an object literal, so instances are plain objects
-   * rather than `Email` instances -- a getter on the prototype would never
-   * fire, and the property has to be defined on the object itself.
-   */
-  private static defineBody(email: Email): void {
-    Object.defineProperty(email, 'body', {
-      get: function (this: Email): string | undefined {
-        return this.message ? this.message.raw_body_text() : undefined
-      },
-      enumerable: true,
-      configurable: true,
-    })
   }
   static parseHeaders(input: string): NonprependedFields | undefined {
     let parser = new Parser(input)

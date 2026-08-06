@@ -10,17 +10,17 @@ Changelog
   `MessageParser`, `Message`, `MessagePart` and friends
 - test against mail-parser's message corpus (108 messages, LF and CRLF
   forms) with byte-exact agreement on the parsed body structure
-- `email.body` is now derived from the parsed MIME structure on access
-  instead of being rebuilt from the RFC5322 AST at parse time. It is no
-  longer stored twice, and it is line-ending and 8-bit tolerant: across the
-  test corpus it resolves for 107/107 messages, up from 43/107. `Email.parse`
-  is ~30% faster as a result. Behavior change: messages whose body was
-  previously `undefined` (LF line endings) or truncated at the first 8-bit
-  byte now return the full body
+- **BREAKING**: remove `Email.body`. The raw body is now reached through
+  `email.message.raw_body()` / `raw_body_text()`, which is a view into the
+  bytes the parser already holds instead of a second copy rebuilt from the
+  RFC5322 AST. The removed field was also frequently wrong: across the test
+  corpus it resolved for only 43 of 107 messages as stored, because the
+  grammar requires CRLF line endings, and its 7-bit `text` rule truncated
+  8-bit bodies at the first high byte. Dropping the AST walk also makes
+  `Email.parse` ~30% faster
 - add `Message.raw_body()` / `raw_body_text()` for the undecoded body bytes
-- add `MessageParser.parse_stream()` / `parse_stream_headers()` for reading
-  from a byte stream, e.g. Cloudflare Workers' `message.raw`; `parse` now
-  also accepts `ArrayBuffer`, `Buffer` and typed-array views
+- document why the parser cannot consume a byte stream incrementally, and
+  what a real streaming implementation would take, in `docs/streaming.md`
 
 ## v0.1.3 (2023-11-18)
 

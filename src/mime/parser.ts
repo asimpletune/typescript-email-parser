@@ -100,29 +100,11 @@ let asciiBytes = (text: string): Uint8Array => {
   return bytes
 }
 
-/**
- * A byte stream, structurally compatible with the Web `ReadableStream` used by
- * Cloudflare Workers (`message.raw`), Node's `stream/web`, and `fetch` bodies.
- */
-export interface ByteStream {
-  getReader(): {
-    read(): Promise<{ done: boolean, value?: Uint8Array }>
-    releaseLock(): void
-  }
-}
-
-/** Anything the parser accepts as a raw message */
-export type MessageInput = Uint8Array | string | ArrayBuffer | ArrayBufferView
-
 /** Converts parser input into raw bytes. Strings with only chars <= 0xFF are
  * treated as raw bytes (e.g. files read with 'latin1'); anything else is
  * encoded as UTF-8. */
-let toBytes = (input: MessageInput): Uint8Array => {
-  if (input instanceof Uint8Array) return input
-  if (input instanceof ArrayBuffer) return new Uint8Array(input)
-  if (typeof input !== 'string') {
-    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
-  }
+let toBytes = (input: Uint8Array | string): Uint8Array => {
+  if (typeof input !== 'string') return input
   for (let i = 0; i < input.length; i++) {
     if (input.charCodeAt(i) > 0xff) {
       let bytes: number[] = []
@@ -264,39 +246,13 @@ export class MessageParser {
    * Parses a raw message and returns a Message with its MIME structure, or
    * undefined when the input contains no headers at all. Never throws.
    */
-  parse(rawMessage: MessageInput): Message | undefined {
+  parse(rawMessage: Uint8Array | string): Message | undefined {
     return this.parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, false)
   }
 
   /** Parses only the headers of a raw message */
-  parse_headers(rawMessage: MessageInput): Message | undefined {
+  parse_headers(rawMessage: Uint8Array | string): Message | undefined {
     return this.parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, true)
-  }
-
-  /**
-   * Parses a message read from a byte stream, such as Cloudflare Workers'
-   * `message.raw`:
-   *
-   * ```ts
-   * export default {
-   *   async email(message, env, ctx) {
-   *     let parsed = await new MessageParser().parse_stream(message.raw)
-   *     let text = parsed?.body_text(0)
-   *   }
-   * }
-   * ```
-   *
-   * The stream is read to completion before parsing begins: the parser needs
-   * random access to the whole message (it backtracks, hands out views into
-   * the raw bytes, and records absolute part offsets).
-   */
-  async parse_stream(input: ByteStream): Promise<Message | undefined> {
-    return this.parse(await collectStream(input))
-  }
-
-  /** Like `parse_stream`, but parses only the headers */
-  async parse_stream_headers(input: ByteStream): Promise<Message | undefined> {
-    return this.parse_headers(await collectStream(input))
   }
 
   private parseImpl(rawMessage: Uint8Array, depth: number, skipBody: boolean): Message | undefined {
@@ -665,36 +621,6 @@ export class MessageParser {
       return undefined
     }
   }
-}
-
-/** Reads a byte stream to completion and joins its chunks into one buffer */
-let collectStream = async (input: ByteStream): Promise<Uint8Array> => {
-  let reader = input.getReader()
-  let chunks: Uint8Array[] = []
-  let total = 0
-
-  try {
-    for (;;) {
-      let { done, value } = await reader.read()
-      if (value !== undefined && value.length > 0) {
-        chunks.push(value)
-        total += value.length
-      }
-      if (done) break
-    }
-  } finally {
-    reader.releaseLock()
-  }
-
-  if (chunks.length === 1) return chunks[0]
-
-  let result = new Uint8Array(total)
-  let offset = 0
-  for (let i = 0; i < chunks.length; i++) {
-    result.set(chunks[i], offset)
-    offset += chunks[i].length
-  }
-  return result
 }
 
 /**

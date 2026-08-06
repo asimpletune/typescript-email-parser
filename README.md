@@ -70,12 +70,6 @@ export class Email {
   keywords?         : string[][]
   optional_fields?  : OptionalField[]
 
-  /**
-   *  Raw body: everything after the blank line that ends the headers.
-   *  Derived on access from `message`, so it costs nothing until it is read.
-   */
-  body?             : string
-
   /** The parsed MIME structure of the body (see below) */
   message?          : Message
 
@@ -108,29 +102,24 @@ message.parts                         // all MIME parts; part ids in html_body,
                                       // text_body and attachments index into it
 
 message.raw_body()                    // undecoded body bytes (a view into raw_message)
-message.raw_body_text()               // the same bytes as a string -- this is what `email.body` returns
+message.raw_body_text()               // the same bytes as a string
 ```
 
-`email.body` is derived from `message` on access rather than stored, so the raw body exists in memory once. It is also line-ending and 8-bit tolerant, unlike the strict RFC5322 layer: it resolves correctly even for messages the grammar cannot parse.
+The raw body is reached through `message.raw_body()`, which is a view into the bytes the parser already holds rather than a second copy. It is line-ending and 8-bit tolerant, so it resolves even for messages the strict RFC5322 grammar cannot parse.
 
 ### Parsing from a stream
 
-`MessageParser` accepts a `Uint8Array`, `Buffer`, `ArrayBuffer`, a view, or a string, and can read directly from a byte stream — which is how mail arrives in [Cloudflare Email Workers](https://developers.cloudflare.com/email-routing/email-workers/runtime-api/):
+Not supported as an API. Runtimes that hand you a byte stream — such as [Cloudflare Email Workers](https://developers.cloudflare.com/email-routing/email-workers/runtime-api/), where the handler receives `message.raw` — should buffer it first:
 
 ```typescript
-import { MessageParser } from 'typescript-email-parser'
-
-export default {
-  async email(message, env, ctx) {
-    let parsed = await new MessageParser().parse_stream(message.raw)
-    console.log(parsed?.body_text(0))
-  }
-}
+let parsed = new MessageParser().parse(
+  new Uint8Array(await new Response(message.raw).arrayBuffer())
+)
 ```
 
-`parse_stream` reads the stream to completion before parsing: the parser needs random access to the whole message, since it backtracks, hands out views into the raw bytes, and records absolute part offsets. Use `parse_stream_headers` when only the headers are needed.
+See [docs/streaming.md](docs/streaming.md) for why the parser cannot currently consume a stream incrementally, and what a real streaming implementation would involve.
 
-`MessageParser.parse` never throws and makes a best effort on malformed messages (mirroring mail-parser's recovery behavior). Notes:
+`MessageParser.parse` accepts a `Uint8Array` or a string, never throws, and makes a best effort on malformed messages (mirroring mail-parser's recovery behavior). Notes:
 
 - Reading files with `'latin1'` (or passing a `Uint8Array`) preserves raw bytes so charset decoding is exact; part offsets always refer to those raw bytes.
 - Within `message.headers()`, Content-Type, Content-Disposition, Content-ID, Content-Transfer-Encoding and similar MIME fields are fully parsed. Address, date and Received headers are currently kept as raw text there — use the typed `Email` fields for those.
@@ -153,7 +142,7 @@ A common way you can get this error is by copying a plain text email into an edi
 
 Also, as mentioned in point 2, that it's common for the the last `CRLF` to be left off when copying an email. If you add a `CRLF` line break at the end then you should be fine.
 
-Note that this applies only to the typed RFC5322 header fields (`subject`, `from`, `to`, ...). The MIME layer is line-ending tolerant, so `email.body`, `email.message` and `MessageParser` handle `LF`-only messages correctly. If the typed fields come back `undefined` but you still want the content, reach for `email.message`.
+Note that this applies only to the typed RFC5322 header fields (`subject`, `from`, `to`, ...). The MIME layer is line-ending tolerant, so `email.message` and `MessageParser` handle `LF`-only messages correctly. If the typed fields come back `undefined` but you still want the content, reach for `email.message`.
 
 ## Contributing
 
@@ -161,7 +150,7 @@ This is a new project and contributions are always welcome, just file an issue o
 
 - [ ] More testing
 - [ ] Full mail-parser parity for header values inside the MIME layer (typed address, date and Received values; the strict RFC5322 `Email` fields already cover these)
-- [ ] A truly incremental streaming parser. `parse_stream` reads from a stream but buffers before parsing; parsing chunk-by-chunk without holding the whole message is still open
+- [ ] A streaming parser — see [docs/streaming.md](docs/streaming.md) for the findings and what it would take
 - [ ] Refinement of the "rewriter" and that whole process
 
 The project is maintained by [Spence](https://spenc.es/). Feel free to [open an issue](https://github.com/asimpletune/typescript-email-parser/issues/), or [contact](https://spenc.es/contact/) him directly.
