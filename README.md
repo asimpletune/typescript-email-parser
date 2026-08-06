@@ -5,14 +5,13 @@ Parse emails into typed objects, that can be used in your typescript code ([Gith
  Parsing is done according to the [RFC5322](https://datatracker.ietf.org/doc/html/rfc5322#section-4.1) specification, see [grammar](#the-grammar).
 
 **Table of Contents:**
-<!-- TOC -->
+
 - [Installation](#installation)
 - [Features](#features)
 - [How to use](#how-to-use)
 - [FAQ](#faq)
 - [Contributing](#contributing)
 - [The Grammar](#the-grammar)
-<!-- /TOC -->
 
 
 ## Installation
@@ -25,7 +24,7 @@ npm install --save-dev typescript-email-parser
 
 ## Features
 
-This project is a library for converting emails represented as strings into typed object that can be used by code. It supports Typescript.
+This project is a library for converting emails into typed object that can be used by code. It supports Typescript.
 
 It is a complete implementation of the [RFC5322](https://datatracker.ietf.org/doc/html/rfc5322#section-4.1) standard, for the specification of the structure of internet messages (i.e. emails), including the obsolete ("legacy") grammar from § 4.
 
@@ -135,13 +134,12 @@ Also, as mentioned in point 2, that it's common for the the last `CRLF` to be le
 
 This is a new project and contributions are always welcome, just file an issue or open a PR. Things that are needed:
 
-1. Help writing more tests
-2. Full mail-parser parity for header values inside the MIME layer (typed address, date and Received values; the strict RFC5322 `Email` fields already cover these)
-3. More granular functionality and convenience methods
-4. Maybe a streaming version of this same project?
-5. Refinement of the "rewriter" and that whole process
+- [ ] More testing
+- [ ] Full mail-parser parity for header values inside the MIME layer (typed address, date and Received values; the strict RFC5322 `Email` fields already cover these)
+- [ ] Maybe a streaming version of this same project?
+- [ ] Refinement of the "rewriter" and that whole process
 
-The project is maintained by [Spence](https://spenc.es/). Feel free to [open an issue](https://github.com/asimpletune/rfc5322-email-parser_ts/issues), or [contact](https://spenc.es/contact/) him directly.
+The project is maintained by [Spence](https://spenc.es/). Feel free to [open an issue](https://github.com/asimpletune/typescript-email-parser/issues/), or [contact](https://spenc.es/contact/) him directly.
 
 ## The Grammar
 

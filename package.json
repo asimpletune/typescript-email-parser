@@ -29,6 +29,7 @@
   },
   "keywords": [
     "rfc5322",
+    "rfc2045",
     "email",
     "headers",
     "parser",
