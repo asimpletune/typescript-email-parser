@@ -4,6 +4,8 @@ export class Email extends _Email { }
 
 export {
   MessageParser,
+  ByteStream,
+  MessageInput,
   Message,
   MessagePart,
   MessagePartId,

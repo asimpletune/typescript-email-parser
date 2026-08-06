@@ -417,6 +417,26 @@ export class Message {
     return undefined
   }
 
+  /**
+   * Returns the raw, undecoded bytes of the message body: everything after the
+   * blank line that ends the headers. Returns undefined when the message has
+   * no body.
+   *
+   * This is a view into `raw_message`, not a copy. Use `body_text` / `body_html`
+   * for content that has been transfer-decoded and charset-decoded.
+   */
+  raw_body(): Uint8Array | undefined {
+    let root = this.parts[0]
+    if (root === undefined || root.offset_body >= this.raw_message.length) return undefined
+    return this.raw_message.subarray(root.offset_body, root.offset_end)
+  }
+
+  /** Returns `raw_body` as a string, one character per byte (latin1) */
+  raw_body_text(): string | undefined {
+    let bytes = this.raw_body()
+    return bytes !== undefined ? bytesToString(bytes) : undefined
+  }
+
   /** Returns a message part by id */
   part(pos: MessagePartId): MessagePart | undefined {
     return this.parts[pos]

@@ -1,4 +1,4 @@
-import { ASTNodeIntf, ASTKinds as K, Parser, addr_spec, address, address_list, address_list_1, date_time, day_of_week, fields_$0, fields_$1, group, hour, mailbox, mailbox_list, message, message_$1, minute, name_addr, obs_addr_list, obs_fields, parse, path, received, received_token, second, trace, year, zone } from './email.parser'
+import { ASTNodeIntf, ASTKinds as K, Parser, addr_spec, address, address_list, address_list_1, date_time, day_of_week, fields_$0, fields_$1, group, hour, mailbox, mailbox_list, message, minute, name_addr, obs_addr_list, obs_fields, parse, path, received, received_token, second, trace, year, zone } from './email.parser'
 import { Message, MessageParser } from './mime'
 export class Email {
 
@@ -20,8 +20,11 @@ export class Email {
   optional_fields?: OptionalField[]
 
   /**
-   *  Raw body.
-   *  See `message` for the parsed MIME structure of the body.
+   *  Raw body: everything after the blank line that ends the headers.
+   *
+   *  Derived on access from `message`, so it costs nothing until it is read
+   *  and always agrees with the parsed MIME structure. See `message` for the
+   *  transfer-decoded and charset-decoded body.
    */
   body?: string
 
@@ -35,20 +38,12 @@ export class Email {
   /* ... */
   constructor(ast: message) {
     let fields = ast.fields
-    let body = ast.D ? ((m: message_$1) => {
-      switch (ast.D.F.kind) {
-        case K.body_1: return concat(ast.D.F)
-        case K.body_2: return concat(ast.D.F)
-        default: { const exhaustive: never = ast.D.F; throw new Error(exhaustive) }
-      }
-    })(ast.D) : undefined
     switch (fields.kind) {
       case K.fields: return {
         prepended: Util.prependedFields(fields.prepended),
-        ...Util.nonprependedFields(fields.nonprepended),
-        body: body
+        ...Util.nonprependedFields(fields.nonprepended)
       }
-      case K.obs_fields: return { prepended: Util.obsoletePrepended(fields), ...Util.obsoleteFields(fields), body: body }
+      case K.obs_fields: return { prepended: Util.obsoletePrepended(fields), ...Util.obsoleteFields(fields) }
       default: { const exhaustive: never = fields; throw new Error(exhaustive) }
     }
   }
@@ -57,9 +52,27 @@ export class Email {
     try {
       let email: Email = new Email(parse(emailStr).ast!)
       email.message = new MessageParser().parse(emailStr)
+      Email.defineBody(email)
       return email
     }
     catch (error) { return undefined }
+  }
+
+  /**
+   * Installs the lazy `body` accessor.
+   *
+   * The constructor returns an object literal, so instances are plain objects
+   * rather than `Email` instances -- a getter on the prototype would never
+   * fire, and the property has to be defined on the object itself.
+   */
+  private static defineBody(email: Email): void {
+    Object.defineProperty(email, 'body', {
+      get: function (this: Email): string | undefined {
+        return this.message ? this.message.raw_body_text() : undefined
+      },
+      enumerable: true,
+      configurable: true,
+    })
   }
   static parseHeaders(input: string): NonprependedFields | undefined {
     let parser = new Parser(input)

@@ -199,6 +199,103 @@ describe('html conversion', () => {
   })
 })
 
+describe('raw body', () => {
+  let read = (p: string) => readFileSync(p, 'latin1')
+
+  test('matches the bytes between the headers and the end of the message', () => {
+    let raw = read('./test/resources/hello_world.eml')
+    let message = new MessageParser().parse(raw)!
+    let root = message.parts[0]
+    let expected = Buffer.from(
+      message.raw_message.subarray(root.offset_body, root.offset_end)
+    ).toString('latin1')
+
+    expect(message.raw_body_text()).toEqual(expected)
+    expect(message.raw_body()).toEqual(message.raw_message.subarray(root.offset_body, root.offset_end))
+  })
+
+  test('is undefined for a message with no body', () => {
+    let message = new MessageParser().parse('Subject: no body here\r\n')!
+    expect(message.raw_body()).toBeUndefined()
+    expect(message.raw_body_text()).toBeUndefined()
+  })
+
+  test('Email.body is derived from the MIME structure', () => {
+    let raw = read('./test/resources/hello_world.eml')
+    let email = Email.parse(raw)!
+    expect(email.body).toEqual(email.message!.raw_body_text())
+    // enumerable, so it still survives serialization and Object.keys
+    expect(Object.keys(email)).toContain('body')
+    expect(JSON.parse(JSON.stringify(email)).body).toEqual(email.body)
+  })
+
+  test('Email.body survives LF-only input, which the RFC5322 grammar rejects', () => {
+    // The grammar requires CRLF, so the strict layer yields no fields here;
+    // the body still comes back correctly because it is derived from the
+    // MIME layer, which is line-ending tolerant.
+    let lfOnly = read('./test/resources/eml/rfc/000.eml').replace(/\r\n/g, '\n')
+    expect(lfOnly).not.toContain('\r')
+
+    let email = Email.parse(lfOnly)!
+    expect(email.body).toBeDefined()
+    expect(email.body).toContain('This is the preamble area of a multipart message')
+  })
+
+  test('Email.body is not truncated by 8-bit content', () => {
+    // The grammar's `text` rule is 7-bit, so the old AST-derived body stopped
+    // at the first high byte.
+    let raw = read('./test/resources/eml/legacy/013.eml').replace(/\r?\n/g, '\r\n')
+    let email = Email.parse(raw)!
+    expect(email.body!.length).toBeGreaterThan(700)
+    expect(email.body).toContain('Frösche')
+  })
+})
+
+describe('stream input', () => {
+  let raw = readFileSync('./test/resources/hello_world.eml')
+
+  let streamOf = (bytes: Buffer, chunkSize: number): ReadableStream<Uint8Array> => {
+    let offset = 0
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.length) {
+          controller.close()
+          return
+        }
+        controller.enqueue(new Uint8Array(bytes.subarray(offset, offset + chunkSize)))
+        offset += chunkSize
+      },
+    })
+  }
+
+  test('parse_stream matches parse regardless of chunk size', async () => {
+    let direct = new MessageParser().parse(new Uint8Array(raw))!
+
+    for (let chunkSize of [1, 7, 512, 4096, raw.length * 2]) {
+      let streamed = await new MessageParser().parse_stream(streamOf(raw, chunkSize))
+      expect(streamed).toBeDefined()
+      expect(projectMessage(streamed as Message)).toEqual(projectMessage(direct))
+      expect(streamed!.raw_message).toEqual(direct.raw_message)
+    }
+  })
+
+  test('parse_stream_headers reads only the headers', async () => {
+    let message = await new MessageParser().parse_stream_headers(streamOf(raw, 64))
+    expect(message).toBeDefined()
+    expect(message!.parts.length).toEqual(1)
+    expect(message!.header('subject')).toEqual({ kind: 'text', value: 'This is a test email' })
+  })
+
+  test('accepts Buffer, ArrayBuffer and views', () => {
+    let expected = projectMessage(new MessageParser().parse(new Uint8Array(raw))!)
+    let arrayBuffer = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
+
+    for (let input of [raw, arrayBuffer, new Uint8Array(arrayBuffer)]) {
+      expect(projectMessage(new MessageParser().parse(input)!)).toEqual(expected)
+    }
+  })
+})
+
 describe('Email integration', () => {
   let email = Email.parse(readFileSync('./test/resources/hello_world.eml', 'ascii'))!
 

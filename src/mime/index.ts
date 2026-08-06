@@ -1,4 +1,4 @@
-export { MessageParser } from './parser'
+export { MessageParser, ByteStream, MessageInput } from './parser'
 export {
   Attribute,
   ContentType,
