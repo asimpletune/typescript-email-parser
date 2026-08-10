@@ -2,21 +2,6 @@ import { Email as _Email } from './email'
 
 export class Email extends _Email { }
 
-export {
-  MessageParser,
-  Message,
-  MessagePart,
-  MessagePartId,
-  PartType,
-  Header,
-  HeaderValue,
-  ContentType,
-  Attribute,
-  Encoding,
-  htmlToText,
-  textToHtml,
-  charsetDecoder,
-  CharsetDecoder,
-  base64Decode,
-  quotedPrintableDecode,
-} from './mime'
+// Re-export the whole MIME surface rather than a hand-maintained list, so the
+// package entry point cannot drift from what `./mime` actually provides.
+export * from './mime'
