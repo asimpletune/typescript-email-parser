@@ -1,32 +1,34 @@
 import { describe, expect, test } from '@jest/globals';
 import { readFileSync } from 'fs'
 import { Email } from '../src/email';
+import { DateTime, Mailbox } from '../src/mime';
 
 let email = Email.parse(readFileSync('./test/resources/hello_world.eml', 'ascii'))!
 let reply = Email.parse(readFileSync('./test/resources/hello_world_reply.eml', 'ascii'))!
 
 describe('fields', () => {
   test('orig_date', () => {
-    expect(email.orig_date).toEqual({ "day": "20", "dayOfWeek": "Tue", "hour": "20", "minute": "28", "month": "Jun", "second": "11", "year": "2023", "zone": "+0200" })
+    expect(email.orig_date).toEqual(new DateTime(2023, 6, 20, 20, 28, 11, false, 2, 0))
+    expect(email.orig_date?.to_rfc3339()).toEqual('2023-06-20T20:28:11+02:00')
   })
   test('from', () => {
-    expect(email.from).toEqual([{ "email": "test@example.com", "name": undefined }])
+    expect(email.from).toEqual([new Mailbox(undefined, 'test@example.com')])
   })
   test('sender', () => {
-    expect(email.sender).toEqual({ "email": "savannah@example.com", "name": "Savannah Secretary" })
+    expect(email.sender).toEqual(new Mailbox('Savannah Secretary', 'savannah@example.com'))
   })
   test('reply_to', () => {
-    expect(email.reply_to).toEqual([{ "email": "olivia@example.com", "name": "olivia" }])
+    expect(email.reply_to).toEqual([new Mailbox('olivia', 'olivia@example.com')])
   })
   test('to', () => {
-    expect(email.to?.[0]).toEqual({ "email": "bob@example.com", "name": undefined })
-    expect(email.to?.slice(1)).toEqual([{ "email": "alice@example.com", "name": "Alice" }])
+    expect(email.to?.[0]).toEqual(new Mailbox(undefined, 'bob@example.com'))
+    expect(email.to?.slice(1)).toEqual([new Mailbox('Alice', 'alice@example.com')])
   })
   test('cc', () => {
-    expect(email.cc).toEqual([{ "email": "carol@example.com", "name": "carol" }])
+    expect(email.cc).toEqual([new Mailbox('carol', 'carol@example.com')])
   })
   test('bcc', () => {
-    expect(email.bcc).toEqual([{ "email": "eve@example.com", "name": "Eve" }])
+    expect(email.bcc).toEqual([new Mailbox('Eve', 'eve@example.com')])
   })
   test('message_id', () => {
     expect(email.message_id).toEqual("FE97A840-9401-4B26-902E-61EB5D6CD285@example.com")
@@ -63,6 +65,31 @@ describe('fields', () => {
         '\t R1ecxrUpj8un+Z21qDGYn01N91qQbW/GjLpTHrsyG8uoDQPByg5nr3kfzqRnqOkYae\r\n' +
         '\t OhP85bABfn+7g=='
     }])
+  })
+})
+
+describe('shared value types', () => {
+  // The two layers parse independently, but agree on the value types, so
+  // results from either can be compared and used interchangeably.
+  test('the strict and MIME layers produce equal Mailbox objects', () => {
+    let strict = email.from!
+    let mime = email.message!.from()!
+    expect(mime.kind).toEqual('list')
+    expect(mime.kind === 'list' && mime.value).toEqual(strict)
+    expect(strict[0]).toBeInstanceOf(Mailbox)
+  })
+
+  test('the strict and MIME layers produce equal DateTime objects', () => {
+    expect(email.orig_date).toEqual(email.message!.date())
+    expect(email.orig_date).toBeInstanceOf(DateTime)
+    expect(email.orig_date!.to_timestamp()).toEqual(email.message!.date()!.to_timestamp())
+  })
+
+  test('addresses without an address part are representable', () => {
+    // `From: Whomever` has a display name and no address at all
+    let m = Email.parse('From: Whomever\r\nSubject: x\r\n\r\nbody\r\n')!
+    let from = m.message!.from()!
+    expect(from.kind === 'list' && from.value[0]).toEqual(new Mailbox('Whomever', undefined))
   })
 })
 

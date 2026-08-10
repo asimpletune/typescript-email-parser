@@ -28,7 +28,9 @@ This project is a library for converting emails into typed object that can be us
 
 It is a complete implementation of the [RFC5322](https://datatracker.ietf.org/doc/html/rfc5322#section-4.1) standard, for the specification of the structure of internet messages (i.e. emails), including the obsolete ("legacy") grammar from § 4.
 
-In addition to the strict RFC5322 header grammar, the library parses message bodies into their full MIME structure ([RFC2045](https://datatracker.ietf.org/doc/html/rfc2045)–RFC2049): nested multipart trees, base64 and quoted-printable transfer encodings, charset decoding (including RFC2047 encoded words and RFC2231 parameters), nested `message/rfc822` parts, and attachment/body classification. The body parser's API and behavior follow [Stalwart Labs' `mail-parser`](https://github.com/stalwartlabs/mail-parser), and it is tested against mail-parser's own message corpus for byte-exact agreement on the parsed MIME structure.
+In addition to the strict RFC5322 header grammar, the library parses message bodies into their full MIME structure ([RFC2045](https://datatracker.ietf.org/doc/html/rfc2045)–RFC2049): nested multipart trees, base64 and quoted-printable transfer encodings, charset decoding (including RFC2047 encoded words and RFC2231 parameters), nested `message/rfc822` parts, and attachment/body classification. Headers are parsed into typed values — addresses, dates and `Received` included.
+
+The API and behavior follow [Stalwart Labs' `mail-parser`](https://github.com/stalwartlabs/mail-parser), and are tested against mail-parser's own test data: all 107 messages in its corpus match exactly, on both the parsed MIME structure and every parsed header value, along with its address, date, Received and Content-Type field test sets.
 
 ## How to use
 
@@ -122,8 +124,33 @@ See [docs/streaming.md](docs/streaming.md) for why the parser cannot currently c
 `MessageParser.parse` accepts a `Uint8Array` or a string, never throws, and makes a best effort on malformed messages (mirroring mail-parser's recovery behavior). Notes:
 
 - Reading files with `'latin1'` (or passing a `Uint8Array`) preserves raw bytes so charset decoding is exact; part offsets always refer to those raw bytes.
-- Within `message.headers()`, Content-Type, Content-Disposition, Content-ID, Content-Transfer-Encoding and similar MIME fields are fully parsed. Address, date and Received headers are currently kept as raw text there — use the typed `Email` fields for those.
 - `htmlToText` supports the common named HTML entities plus all numeric character references.
+
+### Typed headers, shared between both layers
+
+Every header is fully parsed inside the MIME layer, including addresses, dates and `Received`:
+
+```typescript
+message.from()            // Address: { kind: 'list', value: Mailbox[] } or { kind: 'group', ... }
+message.to()
+message.date()            // DateTime
+message.subject()
+message.received_all()    // Received[]: from / by / for_ / with / tls_version / id / helo / date ...
+
+message.date()?.to_date()      // a JavaScript Date
+message.date()?.to_rfc3339()   // '2023-06-20T20:28:11+02:00'
+message.date()?.to_timestamp() // seconds since the Unix epoch
+```
+
+The two layers parse independently — the strict RFC5322 grammar and the tolerant MIME parser are separate — but they **produce the same value types**, so results are directly comparable:
+
+```typescript
+email.from                 // Mailbox[]  (strict RFC5322 grammar)
+email.message!.from()      // the same Mailbox objects (tolerant MIME parser)
+email.orig_date            // DateTime, identical to email.message!.date()
+```
+
+`Mailbox` is `{ name?: string, address?: string }` — **both optional**, because real messages contain `From: Whomever` with a display name and no address. `Group` is `{ name?: string, addresses: Mailbox[] }`. `DateTime` stores numbers, so it converts without reparsing.
 
 ## FAQ
 
@@ -149,7 +176,7 @@ Note that this applies only to the typed RFC5322 header fields (`subject`, `from
 This is a new project and contributions are always welcome, just file an issue or open a PR. Things that are needed:
 
 - [ ] More testing
-- [ ] Full mail-parser parity for header values inside the MIME layer (typed address, date and Received values; the strict RFC5322 `Email` fields already cover these)
+- [x] Full mail-parser parity for header values inside the MIME layer (typed address, date and Received values)
 - [ ] A streaming parser — see [docs/streaming.md](docs/streaming.md) for the findings and what it would take
 - [ ] Refinement of the "rewriter" and that whole process
 

@@ -85,6 +85,190 @@ let headerNameMatches = (stored: string, resolved: string): boolean => {
     stored.toLowerCase() === resolved.toLowerCase()
 }
 
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTH_NAME = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+]
+
+let pad = (n: number, width: number): string => {
+  let s = String(Math.abs(n))
+  while (s.length < width) s = '0' + s
+  return s
+}
+
+/**
+ * An RFC5322 datetime, stored as numbers so it can be converted without
+ * reparsing.
+ *
+ * This type is shared with the strict RFC5322 layer, so `email.orig_date` and
+ * `message.date()` produce the same objects.
+ */
+export class DateTime {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+  /** True when the timezone offset is behind GMT (i.e. written as `-HHMM`) */
+  tz_before_gmt: boolean
+  tz_hour: number
+  tz_minute: number
+
+  constructor(
+    year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0,
+    tz_before_gmt = false, tz_hour = 0, tz_minute = 0
+  ) {
+    this.year = year
+    this.month = month
+    this.day = day
+    this.hour = hour
+    this.minute = minute
+    this.second = second
+    this.tz_before_gmt = tz_before_gmt
+    this.tz_hour = tz_hour
+    this.tz_minute = tz_minute
+  }
+
+  /** Parses an RFC3339 date, returning undefined when it is malformed */
+  static parse_rfc3339(value: string): DateTime | undefined {
+    // 2004 - 06 - 28 T 23 : 43 : 45 . 000 Z
+    //   0     1    2    3    4    5    6    7
+    let pos = 0
+    let parts = [0, 0, 0, 0, 0, 0, 0, 0]
+    let partsSizes = [4, 2, 2, 2, 2, 2, 2, 2]
+    let skipDigits = false
+    let isPlus = true
+
+    for (let i = 0; i < value.length; i++) {
+      let ch = value.charCodeAt(i)
+      if (ch >= 0x30 && ch <= 0x39 && !skipDigits) {
+        if (partsSizes[pos] > 0) {
+          partsSizes[pos] -= 1
+          parts[pos] += (ch - 0x30) * Math.pow(10, partsSizes[pos])
+        } else {
+          return undefined
+        }
+      } else if (ch === 0x2d /* - */) {
+        if (pos <= 1) {
+          pos += 1
+        } else if (pos === 5) {
+          pos += 1
+          isPlus = false
+          skipDigits = false
+        } else {
+          return undefined
+        }
+      } else if (ch === 0x54 /* T */) {
+        if (pos === 2) pos += 1
+        else return undefined
+      } else if (ch === 0x3a /* : */) {
+        if (pos === 3 || pos === 4 || pos === 6) pos += 1
+        else return undefined
+      } else if (ch === 0x2b /* + */) {
+        if (pos === 5) {
+          pos += 1
+          skipDigits = false
+        } else {
+          return undefined
+        }
+      } else if (ch === 0x2e /* . */) {
+        if (pos === 5) skipDigits = true
+        else return undefined
+      }
+    }
+
+    if (pos < 5) return undefined
+    return new DateTime(
+      parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], !isPlus, parts[6], parts[7]
+    )
+  }
+
+  /** Creates a DateTime from a Unix timestamp in seconds (UTC) */
+  static from_timestamp(timestamp: number): DateTime {
+    let z = Math.floor(timestamp / 86400) + 719468
+    let seconds = timestamp - Math.floor(timestamp / 86400) * 86400
+    let era = Math.floor((z >= 0 ? z : z - 146096) / 146097)
+    let doe = z - era * 146097
+    let yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365)
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
+    let mp = Math.floor((5 * doy + 2) / 153)
+    let d = doy - Math.floor((153 * mp + 2) / 5) + 1
+    let m = mp < 10 ? mp + 3 : mp - 9
+
+    return new DateTime(
+      y + (m <= 2 ? 1 : 0), m, d,
+      Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60
+    )
+  }
+
+  /** Returns true when every field is within its valid range */
+  is_valid(): boolean {
+    return this.tz_hour >= 0 && this.tz_hour <= 23 &&
+      this.year >= 1900 && this.year <= 3000 &&
+      this.tz_minute >= 0 && this.tz_minute <= 59 &&
+      this.month >= 1 && this.month <= 12 &&
+      this.day >= 1 && this.day <= 31 &&
+      this.hour >= 0 && this.hour <= 23 &&
+      this.minute >= 0 && this.minute <= 59 &&
+      this.second >= 0 && this.second <= 59
+  }
+
+  /** Seconds since the Unix epoch, ignoring the timezone offset */
+  to_timestamp_local(): number {
+    let month = this.month
+    let yearBase = 4800
+    let mAdj = month - 3
+    let carry = mAdj < 0 ? 1 : 0
+    let adjust = carry > 0 ? 12 : 0
+    let yAdj = this.year + yearBase - carry
+    let monthDays = Math.floor(((mAdj + adjust) * 62719 + 769) / 2048)
+    let leapDays = Math.floor(yAdj / 4) - Math.floor(yAdj / 100) + Math.floor(yAdj / 400)
+    return (yAdj * 365 + leapDays + monthDays + (this.day - 1) - 2472632) * 86400 +
+      this.hour * 3600 + this.minute * 60 + this.second
+  }
+
+  /** Seconds since the Unix epoch (1970-01-01T00:00:00Z) */
+  to_timestamp(): number {
+    return this.to_timestamp_local() +
+      (this.tz_hour * 3600 + this.tz_minute * 60) * (this.tz_before_gmt ? 1 : -1)
+  }
+
+  /** Day of the week, where 0 is Sunday */
+  day_of_week(): number {
+    let days = Math.floor(this.to_timestamp_local() / 86400) + 4
+    return ((days % 7) + 7) % 7
+  }
+
+  /** Returns the date as a JavaScript Date */
+  to_date(): Date {
+    return new Date(this.to_timestamp() * 1000)
+  }
+
+  /** Returns the date in RFC822 form, e.g. `Tue, 1 Jul 2003 10:52:37 +0200` */
+  to_rfc822(): string {
+    let sign = this.tz_before_gmt && (this.tz_hour > 0 || this.tz_minute > 0) ? '-' : '+'
+    let month = MONTH_NAME[this.month - 1] !== undefined ? MONTH_NAME[this.month - 1] : ''
+    return `${DOW[this.day_of_week()]}, ${this.day} ${month} ${pad(this.year, 4)} ` +
+      `${pad(this.hour, 2)}:${pad(this.minute, 2)}:${pad(this.second, 2)} ` +
+      `${sign}${pad(this.tz_hour, 2)}${pad(this.tz_minute, 2)}`
+  }
+
+  /** Returns the date in RFC3339 form, e.g. `2003-07-01T10:52:37+02:00` */
+  to_rfc3339(): string {
+    let date = `${pad(this.year, 4)}-${pad(this.month, 2)}-${pad(this.day, 2)}` +
+      `T${pad(this.hour, 2)}:${pad(this.minute, 2)}:${pad(this.second, 2)}`
+    if (this.tz_hour === 0 && this.tz_minute === 0) return date + 'Z'
+    let sign = this.tz_before_gmt ? '-' : '+'
+    return `${date}${sign}${pad(this.tz_hour, 2)}:${pad(this.tz_minute, 2)}`
+  }
+
+  toString(): string {
+    return this.to_rfc3339()
+  }
+}
+
 /** MIME part transfer encoding */
 export enum Encoding {
   None = 0,
@@ -139,16 +323,92 @@ export class ContentType {
 }
 
 /**
- * A parsed header value.
+ * An RFC5322 / RFC2369 internet address.
  *
- * Note: address, date and Received headers are currently kept as raw 'text'
- * values by the MIME parser; the Email class provides typed RFC 5322 values
- * for them.
+ * Both fields are optional: real messages contain `From: Whomever` with a
+ * display name and no address at all.
+ *
+ * This type is shared with the strict RFC5322 layer, so `email.from` and
+ * `message.from()` produce the same objects.
  */
+export class Mailbox {
+  name?: string
+  address?: string
+
+  constructor(name?: string, address?: string) {
+    if (name !== undefined) this.name = name
+    if (address !== undefined) this.address = address
+  }
+}
+
+/** An RFC5322 address group, e.g. `Undisclosed recipients:;` */
+export class Group {
+  name?: string
+  addresses: Mailbox[]
+
+  constructor(name: string | undefined, addresses: Mailbox[]) {
+    if (name !== undefined) this.name = name
+    this.addresses = addresses
+  }
+}
+
+/** The value of an address header: either a flat list or a list of groups */
+export type Address =
+  | { kind: 'list'; value: Mailbox[] }
+  | { kind: 'group'; value: Group[] }
+
+/** A hostname or IP address, as found in a Received header */
+export type Host =
+  | { kind: 'name'; value: string }
+  | { kind: 'ip'; value: string }
+
+export type Protocol =
+  | 'SMTP' | 'ESMTP' | 'ESMTPA' | 'ESMTPS' | 'ESMTPSA'
+  | 'LMTP' | 'LMTPA' | 'LMTPS' | 'LMTPSA'
+  | 'MMS'
+  | 'UTF8SMTP' | 'UTF8SMTPA' | 'UTF8SMTPS' | 'UTF8SMTPSA'
+  | 'UTF8LMTP' | 'UTF8LMTPA' | 'UTF8LMTPS' | 'UTF8LMTPSA'
+  | 'HTTP' | 'HTTPS' | 'IMAP' | 'POP3' | 'Local'
+
+export type TlsVersion =
+  | 'SSLv2' | 'SSLv3'
+  | 'TLSv1_0' | 'TLSv1_1' | 'TLSv1_2' | 'TLSv1_3'
+  | 'DTLSv1_0' | 'DTLSv1_2' | 'DTLSv1_3'
+
+export type Greeting = 'Helo' | 'Ehlo' | 'Lhlo'
+
+/** A parsed Received header (RFC5321 4.4) */
+export class Received {
+  from?: Host
+  from_ip?: string
+  from_iprev?: string
+  by?: Host
+  for_?: string
+  with?: Protocol
+  tls_version?: TlsVersion
+  tls_cipher?: string
+  id?: string
+  ident?: string
+  helo?: Host
+  helo_cmd?: Greeting
+  via?: string
+  date?: DateTime
+
+  /** Returns the sending host, preferring the HELO name over the reverse DNS name */
+  from_host(): string | undefined {
+    let host = this.helo !== undefined ? this.helo : this.from
+    return host !== undefined ? host.value : undefined
+  }
+}
+
+/** A parsed header value */
 export type HeaderValue =
   | { kind: 'text'; value: string }
   | { kind: 'text_list'; value: string[] }
   | { kind: 'content_type'; value: ContentType }
+  | { kind: 'address'; value: Address }
+  | { kind: 'datetime'; value: DateTime }
+  | { kind: 'received'; value: Received }
   | { kind: 'empty' }
 
 /** A message header field */
@@ -436,6 +696,60 @@ export class Message {
     let bytes = this.raw_body()
     return bytes !== undefined ? bytesToString(bytes) : undefined
   }
+
+  /* Typed accessors for the RFC5322 header fields. These return the same
+     value types the strict `Email` layer produces. */
+
+  private addressHeader(name: string): Address | undefined {
+    let v = this.header(name)
+    return v !== undefined && v.kind === 'address' ? v.value : undefined
+  }
+
+  private textHeader(name: string): string | undefined {
+    let v = this.header(name)
+    return v !== undefined && v.kind === 'text' ? v.value : undefined
+  }
+
+  /** Returns the From header */
+  from(): Address | undefined { return this.addressHeader('from') }
+  /** Returns the To header */
+  to(): Address | undefined { return this.addressHeader('to') }
+  /** Returns the Cc header */
+  cc(): Address | undefined { return this.addressHeader('cc') }
+  /** Returns the Bcc header */
+  bcc(): Address | undefined { return this.addressHeader('bcc') }
+  /** Returns the Reply-To header */
+  reply_to(): Address | undefined { return this.addressHeader('reply_to') }
+  /** Returns the Sender header */
+  sender(): Address | undefined { return this.addressHeader('sender') }
+
+  /** Returns the Date header */
+  date(): DateTime | undefined {
+    let v = this.header('date')
+    return v !== undefined && v.kind === 'datetime' ? v.value : undefined
+  }
+
+  /** Returns the last Received header */
+  received(): Received | undefined {
+    let v = this.header('received')
+    return v !== undefined && v.kind === 'received' ? v.value : undefined
+  }
+
+  /** Returns every Received header, in the order they appear */
+  received_all(): Received[] {
+    return this.header_values('received')
+      .filter((v): v is { kind: 'received', value: Received } => v.kind === 'received')
+      .map(v => v.value)
+  }
+
+  /** Returns the Subject header */
+  subject(): string | undefined { return this.textHeader('subject') }
+  /** Returns the Message-ID header */
+  message_id(): string | undefined { return this.textHeader('message_id') }
+  /** Returns the In-Reply-To header */
+  in_reply_to(): HeaderValue { return this.header('in_reply_to') || { kind: 'empty' } }
+  /** Returns the References header */
+  references(): HeaderValue { return this.header('references') || { kind: 'empty' } }
 
   /** Returns a message part by id */
   part(pos: MessagePartId): MessagePart | undefined {

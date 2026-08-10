@@ -1,5 +1,5 @@
 import { ASTNodeIntf, ASTKinds as K, Parser, addr_spec, address, address_list, address_list_1, date_time, day_of_week, fields_$0, fields_$1, group, hour, mailbox, mailbox_list, message, minute, name_addr, obs_addr_list, obs_fields, parse, path, received, received_token, second, trace, year, zone } from './email.parser'
-import { Message, MessageParser } from './mime'
+import { DateTime, Group, Mailbox, Message, MessageParser } from './mime'
 export class Email {
 
   prepended?: PrependedFieldBlock[]
@@ -152,7 +152,7 @@ export class Util {
         case K.obs_resent_date: {
           prepended.push({
             kind: 'ResentFieldBlock',
-            resent: [{ resent_date: new DateTime(f.D), kind: "resent_date" }]
+            resent: [{ resent_date: Convert.dateTime(f.D), kind: "resent_date" }]
           })
           break
         }
@@ -166,7 +166,7 @@ export class Util {
         case K.obs_resent_send: {
           prepended.push({
             kind: 'ResentFieldBlock',
-            resent: [{ resent_sender: new Mailbox(f.D), kind: "resent_sender" }]
+            resent: [{ resent_sender: Convert.mailbox(f.D), kind: "resent_sender" }]
           })
           break
         }
@@ -212,7 +212,7 @@ export class Util {
       let returnPath = returnPaths.shift()
       prepended.push({
         trace: {
-          return_path: returnPath ? ((path) => Mailbox.from_return_path(path))(returnPath) : undefined,
+          return_path: returnPath ? ((path) => Convert.returnPath(path))(returnPath) : undefined,
           received: Util.fromReceivedToken(r)
         },
         kind: 'ObsoleteTraceFieldBlock',
@@ -227,9 +227,9 @@ export class Util {
     let result = {} as NonprependedFields
     fields.A.forEach(f => {
       switch (f.kind) {
-        case K.obs_orig_date: result.orig_date = new DateTime(f.date_time); break;
+        case K.obs_orig_date: result.orig_date = Convert.dateTime(f.date_time); break;
         case K.obs_from: result.from = Util.fromMailboxList(f.mailbox_list); break;
-        case K.obs_sender: result.sender = new Mailbox(f.mailbox); break;
+        case K.obs_sender: result.sender = Convert.mailbox(f.mailbox); break;
         case K.obs_reply_to: result.reply_to = Util.fromAddressList(f.address_list); break;
         case K.obs_to: result.to = Util.fromAddressList(f.address_list); break;
         case K.obs_cc: result.cc = Util.fromAddressList(f.address_list); break;
@@ -260,9 +260,9 @@ export class Util {
     let result = {} as NonprependedFields
     nontrace.forEach(f => {
       switch (f.kind) {
-        case K.orig_date: result.orig_date = new DateTime(f.date_time); break;
+        case K.orig_date: result.orig_date = Convert.dateTime(f.date_time); break;
         case K.from: result.from = Util.fromMailboxList(f.mailbox_list); break;
-        case K.sender: result.sender = new Mailbox(f.mailbox); break;
+        case K.sender: result.sender = Convert.mailbox(f.mailbox); break;
         case K.reply_to: result.reply_to = Util.fromAddressList(f.address_list); break;
         case K.to: result.to = Util.fromAddressList(f.address_list); break;
         case K.cc: result.cc = Util.fromAddressList(f.address_list); break;
@@ -298,9 +298,9 @@ export class Util {
         case K.fields_$0_2:
           let resentFields: ResentField[] = block.resent_field_block.map(resentField => {
             switch (resentField.kind) {
-              case K.resent_date: return { resent_date: new DateTime(resentField.C), kind: "resent_date" }
+              case K.resent_date: return { resent_date: Convert.dateTime(resentField.C), kind: "resent_date" }
               case K.resent_from: return { resent_from: Util.fromMailboxList(resentField.C), kind: "resent_from" }
-              case K.resent_sender: return { resent_sender: new Mailbox(resentField.C), kind: "resent_sender" }
+              case K.resent_sender: return { resent_sender: Convert.mailbox(resentField.C), kind: "resent_sender" }
               case K.resent_to: return { resent_to: Util.fromAddressList(resentField.C), kind: "resent_to" }
               case K.resent_cc: return { resent_cc: Util.fromAddressList(resentField.C), kind: "resent_cc" }
               case K.resent_bcc: return { resent_bcc: Util.addressListOrUndefined(resentField.C), kind: "resent_bcc" }
@@ -318,7 +318,7 @@ export class Util {
   static fromTrace(traceField: trace): TraceField {
     return {
       return_path: traceField.return_path ? ((path) => {
-        return Mailbox.from_return_path(path)
+        return Convert.returnPath(path)
       })(traceField.return_path.path) : undefined,
 
       received: ((received) => {
@@ -331,7 +331,7 @@ export class Util {
 
   static fromReceived(received: received) {
     return {
-      date_time: new DateTime(received.date_time),
+      date_time: Convert.dateTime(received.date_time),
       received_token: Util.fromReceivedToken(received.received_token)
     }
   }
@@ -339,10 +339,10 @@ export class Util {
   static fromReceivedToken(received_tokens: received_token[]): (string | Mailbox)[] {
     return received_tokens.map(received_token => {
       switch (received_token.kind) {
-        case K.addr_spec: return new Mailbox(received_token)
-        case K.angle_addr_1: return new Mailbox(received_token.addr_spec)
-        case K.obs_angle_addr: return new Mailbox(received_token.addr_spec)
-        case K.obs_angle_addr: return new Mailbox(received_token.addr_spec)
+        case K.addr_spec: return Convert.mailbox(received_token)
+        case K.angle_addr_1: return Convert.mailbox(received_token.addr_spec)
+        case K.obs_angle_addr: return Convert.mailbox(received_token.addr_spec)
+        case K.obs_angle_addr: return Convert.mailbox(received_token.addr_spec)
         default: return concat(received_token)
       }
     })
@@ -360,12 +360,12 @@ export class Util {
   static fromMailboxList(mailbox_list: mailbox_list): NonemptyList<Mailbox> {
     switch (mailbox_list.kind) {
       case K.mailbox_list_1:
-        return [new Mailbox(mailbox_list.head), ...mailbox_list.tail.map(el => new Mailbox(el.mailbox))]
+        return [Convert.mailbox(mailbox_list.head), ...mailbox_list.tail.map(el => Convert.mailbox(el.mailbox))]
       case K.obs_mbox_list:
         let tail = mailbox_list.tail.map(el => el.mailbox)
           .filter((el): el is mailbox => el !== null)
-          .map(mb => new Mailbox(mb))
-        return [new Mailbox(mailbox_list.head), ...tail]
+          .map(mb => Convert.mailbox(mb))
+        return [Convert.mailbox(mailbox_list.head), ...tail]
       default: { const exhaustive: never = mailbox_list; throw new Error(exhaustive) }
     }
   }
@@ -387,144 +387,134 @@ export class Util {
 
   static fromAddress(address: address): Address {
     switch (address.kind) {
-      case K.addr_spec: return new Mailbox(address)
-      case K.name_addr: return new Mailbox(address)
-      case K.group: return new Group(address)
+      case K.addr_spec: return Convert.mailbox(address)
+      case K.name_addr: return Convert.mailbox(address)
+      case K.group: return Convert.group(address)
       default: { const exhaustive: never = address; throw new Error(exhaustive) }
     }
   }
 }
 
-class Group {
-  display_name!: string
-  group_list?: NonemptyList<Mailbox>
-  constructor(group: group) {
-    let gl = ((): NonemptyList<Mailbox> | undefined => {
+/**
+ * Converters from the RFC5322 parse tree onto the shared value types.
+ *
+ * The grammar is parsed separately from the MIME layer, but both produce the
+ * same `Mailbox`, `Group` and `DateTime` objects, so `email.from` and
+ * `email.message.from()` are directly comparable.
+ */
+class Convert {
+
+  static group(group: group): Group {
+    let addresses = ((): Mailbox[] => {
       if (group.group_list !== null) {
         let group_list = group.group_list
         switch (group_list.kind) {
           // mailbox list, with head/tail
           case K.mailbox_list_1:
-            return [new Mailbox(group_list.head), ...group_list.tail.map(el => new Mailbox(el.mailbox))]
+            return [Convert.mailbox(group_list.head), ...group_list.tail.map(el => Convert.mailbox(el.mailbox))]
           // obsolete mailbox list, with head/tail
           case K.obs_mbox_list:
-            let head = new Mailbox(group_list.head)
+            let head = Convert.mailbox(group_list.head)
             let tail = group_list.tail.map(el => el.mailbox)
               .filter((el): el is mailbox => el !== null)
-              .map(mb => new Mailbox(mb))
+              .map(mb => Convert.mailbox(mb))
             return [head, ...tail]
           // obsolete group list is just CFWS
-          case K.obs_group_list: return undefined
-          case K.CFWS_1: return undefined
-          case K.CFWS_2: return undefined
+          case K.obs_group_list: return []
+          case K.CFWS_1: return []
+          case K.CFWS_2: return []
           default: { const exhaustive: never = group_list; throw new Error(exhaustive) }
         }
       }
+      return []
     })()
-    return {
-      display_name: concat(group.display_name),
-      group_list: gl
-    }
+    return new Group(concat(group.display_name), addresses)
   }
-}
 
-class Mailbox {
-  name?: string
-  email!: string
-
-  constructor(mb: mailbox) {
+  static mailbox(mb: mailbox): Mailbox {
     switch (mb.kind) {
-      case K.addr_spec: return Mailbox.from_address_spec(mb)
-      case K.name_addr: return Mailbox.from_name_addr(mb)
+      case K.addr_spec: return Convert.addrSpec(mb)
+      case K.name_addr: return Convert.nameAddr(mb)
       default: { const exhaustive: never = mb; throw Error(exhaustive) }
     }
   }
 
-  static from_address_spec(mb: addr_spec, name: string | undefined = undefined) {
-    return { name: name, email: `${concat(mb.local)}@${concat(mb.domain)}`.trim() }
-  }
-  static from_name_addr(mb: name_addr) {
-    let name = mb.name ? concat(mb.name).trim() : undefined
-    // name_addr can be either angle_addr_1 or obs_angle_addr, but both have addr_spec
-    return Mailbox.from_address_spec(mb.angle_addr.addr_spec, name)
+  static addrSpec(mb: addr_spec, name: string | undefined = undefined): Mailbox {
+    return new Mailbox(name, `${concat(mb.local)}@${concat(mb.domain)}`.trim())
   }
 
-  static from_return_path(path: path): Mailbox | undefined {
+  static nameAddr(mb: name_addr): Mailbox {
+    let name = mb.name ? concat(mb.name).trim() : undefined
+    // name_addr can be either angle_addr_1 or obs_angle_addr, but both have addr_spec
+    return Convert.addrSpec(mb.angle_addr.addr_spec, name)
+  }
+
+  static returnPath(path: path): Mailbox | undefined {
     switch (path.kind) {
-      case K.angle_addr_1: return new Mailbox(path.addr_spec)
-      case K.obs_angle_addr: return new Mailbox(path.addr_spec)
+      case K.angle_addr_1: return Convert.mailbox(path.addr_spec)
+      case K.obs_angle_addr: return Convert.mailbox(path.addr_spec)
       case K.path_2: return undefined
       default: { const exhaustive: never = path; throw new Error(exhaustive) }
     }
   }
-}
 
-type DayOfWeek = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun'
-type DayOfMonth = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | '11' | '12' | '13' | '14' | '15' | '16' | '17' | '18' | '19' | '20' | '21' | '22' | '23' | '24' | '25' | '26' | '27' | '28' | '29' | '30' | '31'
-type Month = 'Jan' | 'Feb' | 'Mar' | 'Apr' | 'May' | 'Jun' | 'Jul' | 'Aug' | 'Sep' | 'Oct' | 'Nov' | 'Dec'
+  static dateTime(dt: date_time): DateTime {
+    let day = parseInt(dt.D.day.B + (dt.D.day.C || ''), 10)
+    let month = MONTHS.indexOf(dt.D.month as string) + 1
+    let year = parseInt(Convert.year(dt.D.year), 10)
+    // Two-digit years are interpreted as in RFC5322 4.3
+    if (year >= 0 && year <= 49) year += 2000
+    else if (year >= 50 && year <= 99) year += 1900
 
-class DateTime {
-  year: string
-  month: Month
-  day: DayOfMonth
-  dayOfWeek?: DayOfWeek
-  hour: string
-  minute: string
-  second: string | undefined
-  zone: string
+    let [tzBeforeGmt, tzHour, tzMinute] = Convert.zone(dt.E.zone)
+    let second = Convert.twoDigit(dt.E.time_of_day.D?.second)
 
-  constructor(dt: date_time) {
-    this.dayOfWeek = dt.A?.B ? DateTime.dayOfWeek(dt.A?.B) as DayOfWeek : undefined
-    this.day = dt.D.day.B + (dt.D.day.C || '') as DayOfMonth
-    this.month = dt.D.month as Month
-    this.year = DateTime.year(dt.D.year)
-    this.hour = DateTime.hour(dt.E.time_of_day.hour)
-    this.minute = DateTime.minute(dt.E.time_of_day.minute)
-    this.second = DateTime.second(dt.E.time_of_day.D?.second)
-    this.zone = DateTime.zone(dt.E.zone)
-  }
-  static dayOfWeek(d: day_of_week) {
-    switch (d.kind) {
-      case K.day_of_week_1: return d.B
-      case K.day_of_week_2: return d.C.B
-      default: { const exhaustive: never = d; throw new Error(exhaustive) }
-    }
+    return new DateTime(
+      year, month, day,
+      parseInt(Convert.twoDigit(dt.E.time_of_day.hour) || '0', 10),
+      parseInt(Convert.twoDigit(dt.E.time_of_day.minute) || '0', 10),
+      second !== undefined ? parseInt(second, 10) : 0,
+      tzBeforeGmt, tzHour, tzMinute
+    )
   }
 
-  static year(y: year) {
+  /** Reads a two-digit field, which the grammar exposes either bare or wrapped */
+  static twoDigit(v: hour | minute | second | undefined): string | undefined {
+    return v === undefined ? undefined : (typeof v === 'string' ? v : v.B)
+  }
+
+  static year(y: year): string {
     switch (y.kind) {
       case K.year_1: return y.B + y.C
       case K.obs_year: return y.B + y.C
       default: { const exhaustive: never = y; throw new Error(exhaustive) }
     }
   }
-  static hour(h: hour): string {
-    return typeof h === 'string' ? h : h.B
-  }
-  static minute(m: minute): string {
-    return typeof m === 'string' ? m : m.B
-  }
-  static second(s: second | undefined): string | undefined {
-    return s ? (typeof s === 'string' ? s : s.B) : undefined
-  }
-  static zone(z: zone) {
+
+  /** Returns [before_gmt, hour, minute] for a zone */
+  static zone(z: zone): [boolean, number, number] {
     switch (z.kind) {
-      case K.zone_1: return z.B + z.E
+      case K.zone_1: {
+        let offset = z.E
+        return [z.B === '-', parseInt(offset.substring(0, 2), 10), parseInt(offset.substring(2, 4), 10)]
+      }
       case K.zone_2: {
-        switch (z.F) {
-          case 'UT': return '+0000'
-          case 'GMT': return '+0000'
-          case 'EDT': return '+0400'
-          case 'EST': return '+0500'
-          case 'CDT': return '+0500'
-          case 'CST': return '+0600'
-          case 'MDT': return '+0600'
-          case 'MST': return '+0700'
-          case 'PDT': return '+0700'
-          case 'PST': return '+0800'
-          default: return '-0000'
-        }
+        // Obsolete zone names (RFC5322 4.3). All the North American ones are
+        // behind GMT; anything unrecognised means "unknown local offset".
+        let hours = OBS_ZONES[z.F as string]
+        if (hours === undefined) return [false, 0, 0]
+        return [hours < 0, Math.abs(hours), 0]
       }
     }
   }
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+const OBS_ZONES: { [name: string]: number } = {
+  'UT': 0, 'GMT': 0,
+  'EDT': -4, 'EST': -5,
+  'CDT': -5, 'CST': -6,
+  'MDT': -6, 'MST': -7,
+  'PDT': -7, 'PST': -8,
 }

@@ -19,6 +19,20 @@ Changelog
   8-bit bodies at the first high byte. Dropping the AST walk also makes
   `Email.parse` ~30% faster
 - add `Message.raw_body()` / `raw_body_text()` for the undecoded body bytes
+- full mail-parser parity for header values: port the address, date and
+  Received field parsers, so `HeaderValue` now also carries `address`,
+  `datetime` and `received` variants. Adds `message.from()`, `to()`, `cc()`,
+  `bcc()`, `reply_to()`, `sender()`, `date()`, `subject()`, `message_id()`,
+  `received()` and `received_all()`
+- **BREAKING**: the strict RFC5322 layer and the MIME layer now share their
+  value types, so `email.from` and `email.message.from()` produce the same
+  objects. `Mailbox` is `{ name?, address? }` (was `{ name?, email }`, with
+  `email` required — which could not represent `From: Whomever`), `Group` is
+  `{ name?, addresses }` (was `{ display_name, group_list? }`), and `DateTime`
+  stores numbers with `to_date()`, `to_rfc3339()`, `to_rfc822()`,
+  `to_timestamp()` and `day_of_week()` (was string fields only)
+- fix the sign of the obsolete North American timezone names in the strict
+  layer: `EST` is now -0500 rather than +0500, matching RFC5322 § 4.3
 - document why the parser cannot consume a byte stream incrementally, and
   what a real streaming implementation would take, in `docs/streaming.md`
 

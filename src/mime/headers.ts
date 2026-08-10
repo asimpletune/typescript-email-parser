@@ -6,8 +6,11 @@
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
+import { parseAddress } from './address'
 import { decodeUtf8Lossy, charsetDecoder } from './charsets'
+import { parseDate } from './date'
 import { decodeHex, decodeRfc2047 } from './decoders'
+import { parseReceived } from './received'
 import { MessageStream, isAsciiWhitespace } from './stream'
 import { Attribute, ContentType, Header, HeaderValue, knownHeaders } from './types'
 
@@ -65,9 +68,34 @@ export let parseHeaders = (stream: MessageStream, headers: Header[]): boolean =>
         case 'content_disposition':
           value = parseContentType(stream)
           break
+        case 'from':
+        case 'to':
+        case 'cc':
+        case 'bcc':
+        case 'reply_to':
+        case 'sender':
+        case 'resent_to':
+        case 'resent_from':
+        case 'resent_bcc':
+        case 'resent_cc':
+        case 'resent_sender':
+        case 'list_archive':
+        case 'list_help':
+        case 'list_id':
+        case 'list_owner':
+        case 'list_post':
+        case 'list_subscribe':
+        case 'list_unsubscribe':
+          value = parseAddress(stream)
+          break
+        case 'date':
+        case 'resent_date':
+          value = parseDate(stream)
+          break
+        case 'received':
+          value = parseReceived(stream)
+          break
         default:
-          // Address, date and Received headers are stored raw here; use the
-          // Email class for typed RFC 5322 header values.
           value = parseRaw(stream)
           break
       }

@@ -2,9 +2,12 @@ import { describe, expect, test } from '@jest/globals'
 import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { Email } from '../src/email'
-import { MessageParser, Message, MessagePart, PartType, htmlToText, textToHtml, base64Decode, quotedPrintableDecode } from '../src/mime'
+import { MessageParser, Message, MessagePart, PartType, HeaderValue, Host, Mailbox, DateTime, htmlToText, textToHtml, base64Decode, quotedPrintableDecode } from '../src/mime'
+import { parseAddress } from '../src/mime/address'
+import { parseDate } from '../src/mime/date'
 import { decodeRfc2047 } from '../src/mime/decoders'
 import { parseContentType } from '../src/mime/headers'
+import { parseReceived } from '../src/mime/received'
 import { MessageStream } from '../src/mime/stream'
 
 /*
@@ -32,8 +35,71 @@ let addCrlf = (bytes: Buffer): Uint8Array => {
   return Uint8Array.from(result)
 }
 
-// Projects a parsed Message onto mail-parser's serialized shape (body
-// structure only; headers are compared through their own tests)
+let projectHost = (h: Host): any => h.kind === 'name' ? { Name: h.value } : { IpAddr: h.value }
+
+// Projects a parsed header value onto mail-parser's serialized shape
+let projectValue = (v: HeaderValue): any => {
+  switch (v.kind) {
+    case 'text': return { Text: v.value }
+    case 'text_list': return { TextList: v.value }
+    case 'content_type': return {
+      ContentType: {
+        c_type: v.value.c_type,
+        c_subtype: v.value.c_subtype !== undefined ? v.value.c_subtype : null,
+        attributes: v.value.attributes !== undefined
+          ? v.value.attributes.map(a => ({ name: a.name, value: a.value }))
+          : null,
+      },
+    }
+    case 'datetime': return { DateTime: { ...v.value } }
+    case 'address': return {
+      Address: v.value.kind === 'list'
+        ? { List: v.value.value.map(projectMailbox) }
+        : { Group: v.value.value.map(g => ({ name: g.name ?? null, addresses: g.addresses.map(projectMailbox) })) },
+    }
+    case 'received': {
+      let r: any = {}
+      for (let k of RECEIVED_FIELDS) {
+        let value = (v.value as any)[k]
+        if (value === undefined) continue
+        r[k] = (k === 'from' || k === 'by' || k === 'helo') ? projectHost(value)
+          : k === 'date' ? { ...value }
+            : value
+      }
+      return { Received: r }
+    }
+    default: return 'Empty'
+  }
+}
+
+let RECEIVED_FIELDS = [
+  'from', 'from_ip', 'from_iprev', 'by', 'for_', 'with', 'tls_version',
+  'tls_cipher', 'id', 'ident', 'helo', 'helo_cmd', 'via', 'date',
+]
+
+let projectMailbox = (m: Mailbox): any => ({
+  name: m.name !== undefined ? m.name : null,
+  address: m.address !== undefined ? m.address : null,
+})
+
+let projectHeaders = (part: MessagePart): any =>
+  part.headers.map(h => ({ name: h.name, value: projectValue(h.value) }))
+
+// mail-parser serializes unknown header names as {other: "..."} and writes an
+// explicit null for every absent Received field; normalize both away.
+let expectedHeaders = (part: any): any =>
+  (part.headers || []).map((h: any) => ({
+    name: h.name !== null && typeof h.name === 'object' && 'other' in h.name ? h.name.other : h.name,
+    value: h.value !== null && typeof h.value === 'object' && h.value.Received !== undefined
+      ? {
+          Received: Object.keys(h.value.Received)
+            .filter(k => h.value.Received[k] !== null)
+            .reduce((acc: any, k) => { acc[k] = h.value.Received[k]; return acc }, {}),
+        }
+      : h.value,
+  }))
+
+// Projects a parsed Message onto mail-parser's serialized shape
 let projectBody = (body: PartType): any => {
   switch (body.kind) {
     case 'text': return { Text: body.value }
@@ -46,6 +112,7 @@ let projectBody = (body: PartType): any => {
 }
 
 let projectPart = (part: MessagePart): any => ({
+  headers: projectHeaders(part),
   is_encoding_problem: part.is_encoding_problem,
   body: projectBody(part.body),
   offset_header: part.offset_header,
@@ -66,6 +133,7 @@ let projectExpected = (message: any): any => ({
   text_body: message.text_body,
   attachments: message.attachments,
   parts: (message.parts || []).map((part: any) => ({
+    headers: expectedHeaders(part),
     is_encoding_problem: part.is_encoding_problem,
     body: part.body !== null && typeof part.body === 'object' && part.body.Message !== undefined
       ? { Message: projectExpected(part.body.Message) }
@@ -131,6 +199,98 @@ describe('content-type parsing (stalwartlabs/mail-parser test set)', () => {
         : null
       expect(actual).toEqual(expected)
     }
+  })
+})
+
+describe('address parsing (stalwartlabs/mail-parser test set)', () => {
+  let tests = JSON.parse(readFileSync(join(__dirname, 'resources', 'address.json'), 'utf8'))
+
+  test('parses all address headers', () => {
+    expect(tests.length).toBeGreaterThan(0)
+    for (let entry of tests) {
+      let value = parseAddress(new MessageStream(Uint8Array.from(Buffer.from(entry.header, 'utf8'))))
+      let actual = value.kind === 'address'
+        ? (value.value.kind === 'list'
+            ? { List: value.value.value.map(projectMailbox) }
+            : { Group: value.value.value.map(g => ({ name: g.name ?? null, addresses: g.addresses.map(projectMailbox) })) })
+        : null
+      expect(actual).toEqual(entry.expected === undefined ? null : entry.expected)
+    }
+  })
+})
+
+describe('date parsing (stalwartlabs/mail-parser test set)', () => {
+  let tests = JSON.parse(readFileSync(join(__dirname, 'resources', 'date.json'), 'utf8'))
+
+  test('parses all date headers', () => {
+    expect(tests.length).toBeGreaterThan(0)
+    for (let entry of tests) {
+      let value = parseDate(new MessageStream(Uint8Array.from(Buffer.from(entry.header, 'utf8'))))
+      let actual = value.kind === 'datetime' ? { ...value.value } : null
+      expect(actual).toEqual(entry.expected === undefined ? null : entry.expected)
+    }
+  })
+
+  test('converts to timestamps, Date and RFC3339/RFC822', () => {
+    let dt = new DateTime(2003, 7, 1, 10, 52, 37, false, 2, 0)
+    expect(dt.to_timestamp()).toEqual(new Date('2003-07-01T10:52:37+02:00').getTime() / 1000)
+    expect(dt.to_rfc3339()).toEqual('2003-07-01T10:52:37+02:00')
+    expect(dt.to_rfc822()).toEqual('Tue, 1 Jul 2003 10:52:37 +0200')
+    expect(dt.to_date().toISOString()).toEqual('2003-07-01T08:52:37.000Z')
+    expect(dt.day_of_week()).toEqual(2)
+
+    let west = new DateTime(1997, 11, 21, 10, 1, 10, true, 6, 0)
+    expect(west.to_timestamp()).toEqual(new Date('1997-11-21T10:01:10-06:00').getTime() / 1000)
+
+    // Round-trips through the epoch
+    expect(DateTime.from_timestamp(dt.to_timestamp()).to_timestamp()).toEqual(dt.to_timestamp())
+    expect(DateTime.from_timestamp(0).to_rfc3339()).toEqual('1970-01-01T00:00:00Z')
+    expect(DateTime.parse_rfc3339('2004-06-28T23:43:45.000Z')?.to_rfc3339())
+      .toEqual('2004-06-28T23:43:45Z')
+  })
+})
+
+describe('received parsing (stalwartlabs/mail-parser test set)', () => {
+  let tests = JSON.parse(readFileSync(join(__dirname, 'resources', 'received.json'), 'utf8'))
+
+  test('parses all Received headers', () => {
+    expect(tests.length).toBeGreaterThan(0)
+    for (let entry of tests) {
+      let value = parseReceived(new MessageStream(Uint8Array.from(Buffer.from(entry.header, 'utf8'))))
+      let actual = value.kind === 'received' ? projectValue(value).Received : null
+      // The fixtures spell out absent fields as null
+      let expected = entry.expected === undefined || entry.expected === null
+        ? null
+        : Object.keys(entry.expected)
+            .filter(k => entry.expected[k] !== null)
+            .reduce((acc: any, k) => { acc[k] = entry.expected[k]; return acc }, {})
+      expect(actual).toEqual(expected)
+    }
+  })
+})
+
+describe('typed header accessors', () => {
+  let message = new MessageParser().parse(readFileSync('./test/resources/hello_world.eml', 'latin1'))!
+
+  test('from/to/cc return shared Mailbox objects', () => {
+    let from = message.from()
+    expect(from?.kind).toEqual('list')
+    expect(from?.kind === 'list' && from.value[0]).toEqual(new Mailbox(undefined, 'test@example.com'))
+    expect(message.to()?.kind).toEqual('list')
+  })
+
+  test('date returns a shared DateTime', () => {
+    let date = message.date()
+    expect(date).toBeInstanceOf(DateTime)
+    expect(date?.year).toEqual(2023)
+    expect(date?.month).toEqual(6)
+    expect(date?.day).toEqual(20)
+    expect(date?.to_rfc3339()).toEqual('2023-06-20T20:28:11+02:00')
+  })
+
+  test('subject and message_id', () => {
+    expect(message.subject()).toEqual('This is a test email')
+    expect(message.message_id()).toEqual('FE97A840-9401-4B26-902E-61EB5D6CD285@example.com')
   })
 })
 
