@@ -100,30 +100,17 @@ let asciiBytes = (text: string): Uint8Array => {
   return bytes
 }
 
-/** Converts parser input into raw bytes. Strings with only chars <= 0xFF are
- * treated as raw bytes (e.g. files read with 'latin1'); anything else is
- * encoded as UTF-8. */
+/**
+ * Converts parser input into raw bytes.
+ *
+ * Strings whose characters are all <= 0xFF are treated as raw bytes, so a file
+ * read with 'latin1' round-trips exactly. Anything else is encoded as UTF-8 by
+ * the platform `TextEncoder`, which is a global in Node and in Workers.
+ */
 let toBytes = (input: Uint8Array | string): Uint8Array => {
   if (typeof input !== 'string') return input
   for (let i = 0; i < input.length; i++) {
-    if (input.charCodeAt(i) > 0xff) {
-      let bytes: number[] = []
-      for (let j = 0; j < input.length; j++) {
-        let code = input.codePointAt(j) as number
-        if (code > 0xffff) j++
-        if (code < 0x80) bytes.push(code)
-        else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f))
-        else if (code < 0x10000) {
-          bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
-        } else {
-          bytes.push(
-            0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f),
-            0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f)
-          )
-        }
-      }
-      return Uint8Array.from(bytes)
-    }
+    if (input.charCodeAt(i) > 0xff) return new TextEncoder().encode(input)
   }
   return asciiBytes(input)
 }

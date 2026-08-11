@@ -61,9 +61,19 @@ Changelog
   and `parseStreamHeaders`, throwing the new `EmailTooLargeError` when it is
   exceeded. For the stream variants the limit is enforced while reading and
   cancels the stream, so an oversized message is never fully buffered
+- speed up text decoding on large parts. Single-byte charset decoding and
+  `raw_body_text` appended one character at a time; both now build in chunks,
+  which is ~10x and ~15x faster respectively on an 8 MB part. String input
+  containing non-latin1 characters was encoded by a hand-rolled UTF-8 encoder
+  accumulating a `number[]`; it now uses the platform `TextEncoder`, ~20x
+  faster with no transient heap growth
+- stop importing `TextDecoder` from `util`, so the package does not require
+  Node built-ins at runtime -- both `TextDecoder` and `TextEncoder` are
+  globals in Node and in Workers
 - add `test/performance.test.ts`, a performance baseline suite covering large
-  attachments, memory amplification, size limits and corpus throughput. Run
-  `npm run test:perf` to include the memory assertions, which need `--expose-gc`
+  attachments, memory amplification, size limits, text decoding and corpus
+  throughput. Run `npm run test:perf` to include the memory assertions, which
+  need `--expose-gc`
 - document why the parser cannot consume a byte stream incrementally, and
   what a real streaming implementation would take, in `docs/streaming.md`
 

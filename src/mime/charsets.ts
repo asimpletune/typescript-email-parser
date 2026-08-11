@@ -10,7 +10,8 @@
  * EUC-JP/KR, ISO-2022-JP, ...) use Node's WHATWG TextDecoder, which is the same
  * specification mail-parser's encoding_rs backend implements.
  */
-import { TextDecoder } from 'util'
+// TextDecoder/TextEncoder are globals in Node 11+ and in Workers; importing
+// them from 'util' would tie the package to Node.
 import * as tables from './charset.tables'
 import { base64Val } from './decoders'
 
@@ -18,11 +19,46 @@ export type CharsetDecoder = (bytes: Uint8Array) => string
 
 const REPLACEMENT_CHARACTER = '�'
 
+/**
+ * Number of characters built per `String.fromCharCode` call.
+ *
+ * Chunking beats appending one character at a time by roughly 10x on large
+ * parts, and stays well under the argument-count limit for `apply`.
+ */
+const CHUNK = 8192
+
+/** Builds a string from UTF-16 code units without a concatenation per unit */
+let fromCodeUnits = (units: Uint16Array, length: number): string => {
+  if (length <= CHUNK) {
+    // `apply` accepts any array-like; the cast is for TypeScript's benefit
+    return String.fromCharCode.apply(
+      null, units.subarray(0, length) as unknown as number[]
+    )
+  }
+  let parts: string[] = []
+  for (let i = 0; i < length; i += CHUNK) {
+    parts.push(String.fromCharCode.apply(
+      null, units.subarray(i, Math.min(i + CHUNK, length)) as unknown as number[]
+    ))
+  }
+  return parts.join('')
+}
+
 let singleByte = (table: string): CharsetDecoder => {
+  // Precompute the code points once, so decoding is a table lookup into a
+  // typed array rather than a string index per byte
+  let codes = new Uint16Array(256)
+  for (let i = 0; i < 256; i++) codes[i] = table.charCodeAt(i)
+
   return bytes => {
-    let result = ''
-    for (let i = 0; i < bytes.length; i++) result += table[bytes[i]]
-    return result
+    let units = new Uint16Array(Math.min(CHUNK, bytes.length))
+    let parts: string[] = []
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      let n = Math.min(CHUNK, bytes.length - i)
+      for (let j = 0; j < n; j++) units[j] = codes[bytes[i + j]]
+      parts.push(fromCodeUnits(units, n))
+    }
+    return parts.length === 1 ? parts[0] : parts.join('')
   }
 }
 

@@ -21,8 +21,11 @@ import { Email, EmailTooLargeError } from '../src'
  *   25 MB, transient heap      ~0 MB      538 MB     (0x vs 21.5x payload)
  *   25 MB, parseHeaders        0.2 ms     --         body never decoded
  *   107-message corpus         27 ms      --
+ *   8 MB iso-8859-1 part       154 ms     ~1000 ms   chunked vs per-char
+ *   8 MB raw_body_text          78 ms     ~1130 ms   chunked vs per-char
+ *   8 MB utf-8 string input    131 ms     ~280 ms    TextEncoder vs number[]
  *
- * The old accumulator would fail both the time and the memory assertion here,
+ * The old implementations would fail the time and memory assertions here,
  * which is the regression these tests exist to catch.
  *
  * Run `node --expose-gc node_modules/.bin/jest performance` to include the
@@ -190,6 +193,68 @@ describe('size limits', () => {
   test('parseStreamHeaders honours maxBytes too', async () => {
     await expect(Email.parseStreamHeaders(streamOf(raw, 4096), 8192))
       .rejects.toThrow(EmailTooLargeError)
+  })
+})
+
+describe('text decoding baselines', () => {
+  const SIZE = 8 * 1024 * 1024
+
+  test('decodes a large single-byte charset part', () => {
+    // Every non-UTF-8 text part goes through the single-byte tables, and
+    // iso-8859-1 / windows-1252 are common in real mail
+    let body = Buffer.alloc(SIZE, 0xe9) // 'e' with acute, in latin1
+    let raw = Buffer.concat([
+      Buffer.from(
+        'From: sender@example.com\r\nSubject: latin1\r\n' +
+        'Content-Type: text/plain; charset=iso-8859-1\r\n\r\n', 'latin1'),
+      body,
+    ])
+
+    Email.parse(raw)
+    let [email, ms] = timed(() => Email.parse(raw))
+
+    let text = email!.body_text(0)!
+    expect(text.length).toEqual(SIZE)
+    expect(text[0]).toEqual('é')
+
+    // ~150ms. Appending one character at a time ran ~10x slower.
+    expect(ms).toBeLessThan(3000)
+  })
+
+  test('reads a large raw body', () => {
+    let raw = messageWithAttachment(SIZE)
+    let email = Email.parse(raw)!
+
+    let [text, ms] = timed(() => email.raw_body_text())
+    expect(text!.length).toBeGreaterThan(SIZE)
+
+    // ~80ms. Per-byte concatenation ran ~15x slower.
+    expect(ms).toBeLessThan(2000)
+  })
+
+  test('accepts a large non-latin1 string without amplifying memory', () => {
+    let body = 'Thís ís válíd ÚTF8 — '.repeat(400000)
+    let raw = 'From: sender@example.com\r\nSubject: utf8\r\n' +
+      'Content-Type: text/plain; charset=utf-8\r\n\r\n' + body
+
+    Email.parse(raw)
+    let [email, ms] = timed(() => Email.parse(raw))
+    expect(email!.body_text(0)!.length).toEqual(body.length)
+
+    // Encoded by the platform TextEncoder; the hand-rolled encoder it replaced
+    // built a number[] first, costing ~15x the payload in transient heap
+    expect(ms).toBeLessThan(3000)
+
+    if (typeof global.gc === 'function') {
+      global.gc!(); global.gc!()
+      let before = process.memoryUsage().heapUsed
+      Email.parse(raw)
+      let afterParse = process.memoryUsage().heapUsed
+      global.gc!(); global.gc!()
+      let retained = process.memoryUsage().heapUsed
+      expect(afterParse - retained).toBeLessThan(body.length * 4)
+      expect(before).toBeLessThanOrEqual(afterParse)
+    }
   })
 })
 

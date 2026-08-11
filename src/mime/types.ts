@@ -870,10 +870,27 @@ export class Email {
   }
 }
 
+/**
+ * Maps bytes to characters one-to-one (latin1).
+ *
+ * Built in chunks rather than one concatenation per byte, which is ~15x
+ * faster on a large body -- this backs `raw_body_text`, so it runs over the
+ * whole message. `TextDecoder` cannot substitute here: its 'iso-8859-1' label
+ * decodes as windows-1252, which differs over 0x80-0x9F.
+ */
 let bytesToString = (bytes: Uint8Array): string => {
-  let result = ''
-  for (let i = 0; i < bytes.length; i++) result += String.fromCharCode(bytes[i])
-  return result
+  const CHUNK = 8192
+  // `apply` accepts any array-like; the cast is for TypeScript's benefit
+  if (bytes.length <= CHUNK) {
+    return String.fromCharCode.apply(null, bytes as unknown as number[])
+  }
+  let parts: string[] = []
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode.apply(
+      null, bytes.subarray(i, i + CHUNK) as unknown as number[]
+    ))
+  }
+  return parts.join('')
 }
 
 /** Truncates text to a maximum UTF-8 length, appending "..." when shortened */
