@@ -156,7 +156,7 @@ trace           :=    return_path? received+
 return_path     :=    'Return-Path' ':' path CRLF
 path            :=    angle_addr | CFWS? '<' CFWS '>' CFWS?
 received        :=    'Received' ':' received_token* ';' date_time CRLF
-received_token  :=    word | angle_addr | addr_spec | domain
+received_token  :=    angle_addr | addr_spec | domain | word
 
 // § 3.6.8 Optional Fields
 // See: https://datatracker.ietf.org/doc/html/rfc5322#section-3.6.8

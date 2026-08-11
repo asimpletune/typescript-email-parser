@@ -1,5 +1,5 @@
 ---
-import { concat } from '../src/email'
+import { concat } from '../src/strict'
 ---
 start := message
 CFWS := A={ B=FWS? C=comment }+ D=FWS? | E=FWS
@@ -123,7 +123,7 @@ qtext := '\x21' | '[\x23-\x5b]' | '[\x5d-\x7e]' | obs_qtext
 quoted_pair := A='\\' B={ C=VCHAR | D=WSP } | E=obs_qp
 quoted_string := CFWS? B=DQUOTE C={ FWS? E=qcontent }* FWS? G=DQUOTE CFWS?
 received := A='Received' ':' received_token=received_token* ';' date_time=date_time CRLF
-received_token := word | angle_addr | addr_spec | domain
+received_token := angle_addr | addr_spec | domain | word
 references := A='References' ':' msg_id=msg_id+ CRLF
 reply_to := A='Reply-To' B=':' address_list=address_list CRLF
 resent_bcc := A='Resent-Bcc' B=':' C={ address_list | CFWS }? CRLF

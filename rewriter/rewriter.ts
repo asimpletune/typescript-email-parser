@@ -158,7 +158,7 @@ modifyRules.set('obs_optional', { skipFields: new Set('BE'.split('')), mapFields
 
 let inputGrammar = readFileSync(inputFilePath, 'ascii')
 let ast = parse(inputGrammar).ast!
-let output = `---\nimport { concat } from '../src/email'\n---\nstart := message\n` + addFieldsToRules(ast.rules, modifyRules)
+let output = `---\nimport { concat } from '../src/strict'\n---\nstart := message\n` + addFieldsToRules(ast.rules, modifyRules)
 writeFileSync(outputFilePath, output)
 
 function addFieldsToRules(ruleDefs: RULEDEF[], modifications: Map<string, RuleAugmentation>) {
