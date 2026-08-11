@@ -132,6 +132,57 @@ let email = await Email.parse(message.raw, { maxBytes: GMAIL_LIMIT })
 
 If you only need the headers, `parseHeaders` stops at the blank line ending the header block and never decodes the body — on a 25 MB message that is 0.2 ms versus 581 ms for a full parse.
 
+### Keeping large messages off the event loop
+
+Parsing is CPU-bound and synchronous. A 25 MB attachment takes ~580 ms, and in Node that blocks the event loop for the whole duration — every other request on the process waits. There is deliberately no async `parse` for this: wrapping synchronous work in a promise defers it by a microtask without yielding, so callers would `await` and feel safe while the process still stalls.
+
+Three things actually help, cheapest first.
+
+**Parse only what you need.** If you are routing or filtering on headers, never decode the body:
+
+```typescript
+let headers = Email.parseHeaders(raw)!   // 0.2 ms on a 25 MB message
+if (headers.subject()?.startsWith('[spam]')) return
+```
+
+**Cap the input.** `maxBytes` turns an unbounded stall into a rejection you control.
+
+**Move the work to a worker thread.** This is the real fix for a server handling large mail — it addresses throughput, not just latency, and needs nothing from this library:
+
+```typescript
+// parse-worker.ts
+import { parentPort } from 'worker_threads'
+import { Email } from 'typescript-email-parser'
+
+parentPort!.on('message', (raw: Uint8Array) => {
+  let email = Email.parse(raw, { maxBytes: 25 * 1024 * 1024 })
+  // Post back a plain summary: an Email holds views into `raw_message`, and
+  // structured-cloning the whole tree would copy the message a second time
+  parentPort!.postMessage({
+    subject: email?.subject(),
+    from: email?.from(),
+    text: email?.body_text(0),
+    attachments: email?.attachment_parts().map(p => p.attachment_name()),
+  })
+})
+```
+
+```typescript
+// server.ts
+import { Worker } from 'worker_threads'
+import { join } from 'path'
+
+let worker = new Worker(join(__dirname, 'parse-worker.js'))
+let parsed = await new Promise(resolve => {
+  worker.once('message', resolve)
+  worker.postMessage(raw, [raw.buffer])   // transfer, don't copy
+})
+```
+
+Passing `[raw.buffer]` as a transfer list hands the bytes over instead of cloning them, so a 25 MB message costs no extra copy — at the price of `raw` being detached in the sender afterwards. Drop the transfer list if you still need the bytes on the main thread. (Under ESM, resolve the worker path with `new URL('./parse-worker.js', import.meta.url)` instead of `__dirname`.)
+
+Cloudflare Workers has no `worker_threads` and applies CPU limits regardless, so there `parseHeaders` and `maxBytes` are the tools available. See [docs/streaming.md](docs/streaming.md) for why incremental parsing would not solve this either — the same total work still happens on the same thread.
+
 ### Strict RFC5322 validation
 
 `Email.parseStrict` additionally runs the full RFC5322 PEG grammar, including the obsolete syntax of section 4, and returns `undefined` when the message does not conform:
