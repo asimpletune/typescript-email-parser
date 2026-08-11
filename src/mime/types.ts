@@ -630,11 +630,14 @@ export class Email {
    * Fast, tolerant and total: it never throws, accepts any line endings and
    * 8-bit content, and returns undefined only when the input has no headers
    * at all. This is the parser you normally want.
+   *
+   * Pass `maxBytes` to reject oversized messages; exceeding it throws
+   * `EmailTooLargeError`.
    */
-  static parse: (rawMessage: Uint8Array | string) => Email | undefined
+  static parse: (rawMessage: Uint8Array | string, maxBytes?: number) => Email | undefined
 
   /** Like `parse`, but stops after the headers */
-  static parseHeaders: (rawMessage: Uint8Array | string) => Email | undefined
+  static parseHeaders: (rawMessage: Uint8Array | string, maxBytes?: number) => Email | undefined
 
   /**
    * Reads a byte stream to completion, then parses it -- for runtimes that
@@ -642,11 +645,14 @@ export class Email {
    *
    * The stream is buffered before parsing, not consumed incrementally; see
    * docs/streaming.md for why, and what an incremental parser would take.
+   *
+   * `maxBytes` is enforced while reading and cancels the stream as soon as it
+   * is exceeded, so an oversized message is never fully buffered.
    */
-  static parseStream: (input: ByteStream) => Promise<Email | undefined>
+  static parseStream: (input: ByteStream, maxBytes?: number) => Promise<Email | undefined>
 
   /** Like `parseStream`, but stops after the headers */
-  static parseStreamHeaders: (input: ByteStream) => Promise<Email | undefined>
+  static parseStreamHeaders: (input: ByteStream, maxBytes?: number) => Promise<Email | undefined>
 
   /**
    * Parses a message and validates it against the full RFC5322 grammar,

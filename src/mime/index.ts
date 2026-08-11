@@ -1,5 +1,6 @@
 export {
   ByteStream,
+  EmailTooLargeError,
   parseEmail,
   parseEmailHeaders,
   parseEmailStream,

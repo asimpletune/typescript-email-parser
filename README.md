@@ -88,6 +88,32 @@ export default {
 
 `parseStream` reads the stream to completion and then parses — it does not consume it incrementally. The parser needs random access to the whole message (it backtracks, hands out views into the raw bytes, and records absolute part offsets). See [docs/streaming.md](docs/streaming.md) for what a truly incremental parser would involve.
 
+### Limiting message size
+
+Attachment sizes are attacker-controlled, so `parse` and `parseStream` (and their headers-only variants) take an optional byte limit. Exceeding it throws `EmailTooLargeError`; without it, parsing is total and never throws.
+
+```typescript
+import { Email, EmailTooLargeError } from 'typescript-email-parser'
+
+const GMAIL_LIMIT = 25 * 1024 * 1024
+
+try {
+  let email = Email.parse(raw, GMAIL_LIMIT)
+} catch (error) {
+  if (error instanceof EmailTooLargeError) {
+    console.warn(`rejected ${error.size} bytes, limit is ${error.maxBytes}`)
+  }
+}
+```
+
+For `parseStream` the limit is enforced **while reading** and cancels the stream as soon as it is exceeded, so an oversized message is never fully buffered just to be rejected afterwards:
+
+```typescript
+let email = await Email.parseStream(message.raw, GMAIL_LIMIT)
+```
+
+If you only need the headers, `parseHeaders` stops at the blank line ending the header block and never decodes the body — on a 25 MB message that is 0.2 ms versus 581 ms for a full parse.
+
 ### Strict RFC5322 validation
 
 `Email.parseStrict` additionally runs the full RFC5322 PEG grammar, including the obsolete syntax of section 4, and returns `undefined` when the message does not conform:

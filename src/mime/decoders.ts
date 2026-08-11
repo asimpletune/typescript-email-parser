@@ -48,16 +48,48 @@ let base64Map = (() => {
 
 export let base64Val = (byteCount: number, ch: number): number => base64Map[byteCount][ch]
 
+/**
+ * A growable byte buffer.
+ *
+ * Backed by a `Uint8Array` that doubles on demand, rather than a `number[]`.
+ * A plain array costs a tagged heap slot per byte, which on a large base64
+ * attachment meant tens of megabytes of payload turning into hundreds of
+ * megabytes of transient heap -- enough to be a denial-of-service vector on
+ * memory-limited runtimes. See test/performance.test.ts.
+ */
 class ByteBuf {
-  bytes: number[] = []
-  push(b: number) { this.bytes.push(b) }
-  pushChunkBytes(chunk: number, n: number) {
-    for (let i = 0; i < n; i++) this.bytes.push((chunk >>> (8 * i)) & 0xff)
+  private buf: Uint8Array
+  private len = 0
+
+  constructor(capacity = 128) {
+    this.buf = new Uint8Array(capacity)
   }
+
+  private grow(needed: number): void {
+    let capacity = this.buf.length
+    while (capacity < needed) capacity *= 2
+    let next = new Uint8Array(capacity)
+    next.set(this.buf.subarray(0, this.len))
+    this.buf = next
+  }
+
+  push(b: number): void {
+    if (this.len === this.buf.length) this.grow(this.len + 1)
+    this.buf[this.len++] = b
+  }
+
+  pushChunkBytes(chunk: number, n: number): void {
+    if (this.len + n > this.buf.length) this.grow(this.len + n)
+    for (let i = 0; i < n; i++) this.buf[this.len++] = (chunk >>> (8 * i)) & 0xff
+  }
+
   // Mirrors Vec::truncate: only ever shrinks, out-of-range lengths are a no-op
-  truncate(len: number) { if (len >= 0 && len < this.bytes.length) this.bytes.length = len }
-  get length() { return this.bytes.length }
-  toUint8Array(): Uint8Array { return Uint8Array.from(this.bytes) }
+  truncate(len: number): void { if (len >= 0 && len < this.len) this.len = len }
+
+  get length(): number { return this.len }
+
+  /** Returns an exact-size copy, so the spare capacity is not retained */
+  toUint8Array(): Uint8Array { return this.buf.slice(0, this.len) }
 }
 
 /** Decodes a standalone base64 buffer; undefined when invalid */

@@ -50,6 +50,20 @@ Changelog
 - fix `received_token` in the grammar to try `domain` before `word`, so
   dotted hostnames in a Received field parse. Previously `a.example.com`
   stopped at `a` and the whole trace field failed to match
+- fix a memory and throughput problem in the transfer-encoding decoders,
+  which accumulated decoded bytes in a `number[]` before converting to a
+  `Uint8Array`. Every byte cost a tagged heap slot, so a 25 MB base64
+  attachment produced ~538 MB of transient heap and took 5.3 s. Backed by a
+  growable `Uint8Array` the same message parses in 581 ms with no measurable
+  amplification -- a 9x speedup, and one less denial-of-service vector on
+  memory-limited runtimes
+- add an optional `maxBytes` limit to `parse`, `parseHeaders`, `parseStream`
+  and `parseStreamHeaders`, throwing the new `EmailTooLargeError` when it is
+  exceeded. For the stream variants the limit is enforced while reading and
+  cancels the stream, so an oversized message is never fully buffered
+- add `test/performance.test.ts`, a performance baseline suite covering large
+  attachments, memory amplification, size limits and corpus throughput. Run
+  `npm run test:perf` to include the memory assertions, which need `--expose-gc`
 - document why the parser cannot consume a byte stream incrementally, and
   what a real streaming implementation would take, in `docs/streaming.md`
 

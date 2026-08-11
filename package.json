@@ -21,7 +21,8 @@
     "test": "jest",
     "test-all": "npm run prebuild && npm test",
     "build": "tsc",
-    "prepare": "npm run clean && npm run prebuild && npm run build && npm test"
+    "prepare": "npm run clean && npm run prebuild && npm run build && npm test",
+    "test:perf": "node --expose-gc node_modules/.bin/jest performance"
   },
   "repository": {
     "type": "git",

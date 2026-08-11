@@ -243,21 +243,60 @@ export interface ByteStream {
   getReader(): {
     read(): Promise<{ done: boolean, value?: Uint8Array }>
     releaseLock(): void
+    /** Present on Web streams; used to abort early when `maxBytes` is exceeded */
+    cancel?(reason?: any): Promise<void>
   }
+}
+
+/**
+ * Thrown when a message exceeds the `maxBytes` limit given to a parse call.
+ *
+ * Parsing is otherwise total -- this is the only error the parser raises, and
+ * only when a limit is supplied.
+ */
+export class EmailTooLargeError extends Error {
+  /** Size of the message in bytes, or of the stream prefix read so far */
+  readonly size: number
+  /** The limit that was exceeded */
+  readonly maxBytes: number
+
+  constructor(size: number, maxBytes: number) {
+    super(`message is ${size} bytes, exceeding the ${maxBytes} byte limit`)
+    this.name = 'EmailTooLargeError'
+    this.size = size
+    this.maxBytes = maxBytes
+  }
+}
+
+let checkSize = (size: number, maxBytes: number | undefined): void => {
+  if (maxBytes !== undefined && size > maxBytes) throw new EmailTooLargeError(size, maxBytes)
 }
 
 /**
  * Parses a raw message into its MIME structure. Best-effort and total: it
  * never throws, and returns undefined only when the input contains no headers
  * at all.
+ *
+ * Pass `maxBytes` to reject oversized messages -- attacker-controlled
+ * attachments are otherwise bounded only by available memory. Exceeding it
+ * throws `EmailTooLargeError`, which is the one case where this function is
+ * not total.
  */
-export let parseEmail = (rawMessage: Uint8Array | string): Email | undefined => {
-  return parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, false)
+export let parseEmail = (
+  rawMessage: Uint8Array | string, maxBytes?: number
+): Email | undefined => {
+  let bytes = toBytes(rawMessage)
+  checkSize(bytes.length, maxBytes)
+  return parseImpl(bytes, MAX_NESTED_ENCODED, false)
 }
 
 /** Parses only the headers of a raw message */
-export let parseEmailHeaders = (rawMessage: Uint8Array | string): Email | undefined => {
-  return parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, true)
+export let parseEmailHeaders = (
+  rawMessage: Uint8Array | string, maxBytes?: number
+): Email | undefined => {
+  let bytes = toBytes(rawMessage)
+  checkSize(bytes.length, maxBytes)
+  return parseImpl(bytes, MAX_NESTED_ENCODED, true)
 }
 
 /**
@@ -268,20 +307,31 @@ export let parseEmailHeaders = (rawMessage: Uint8Array | string): Email | undefi
  * out views into the raw bytes, and records absolute part offsets). See
  * docs/streaming.md.
  */
-export let parseEmailStream = async (input: ByteStream): Promise<Email | undefined> => {
-  return parseEmail(await collectStream(input))
+export let parseEmailStream = async (
+  input: ByteStream, maxBytes?: number
+): Promise<Email | undefined> => {
+  return parseEmail(await collectStream(input, maxBytes), maxBytes)
 }
 
 /** Like `parseEmailStream`, but parses only the headers */
-export let parseEmailStreamHeaders = async (input: ByteStream): Promise<Email | undefined> => {
-  return parseEmailHeaders(await collectStream(input))
+export let parseEmailStreamHeaders = async (
+  input: ByteStream, maxBytes?: number
+): Promise<Email | undefined> => {
+  return parseEmailHeaders(await collectStream(input, maxBytes), maxBytes)
 }
 
-/** Reads a byte stream to completion and joins its chunks into one buffer */
-let collectStream = async (input: ByteStream): Promise<Uint8Array> => {
+/**
+ * Reads a byte stream to completion and joins its chunks into one buffer.
+ *
+ * When `maxBytes` is set the limit is enforced *while* reading, and the stream
+ * is cancelled as soon as it is exceeded -- an oversized message is never
+ * fully buffered just to be rejected afterwards.
+ */
+let collectStream = async (input: ByteStream, maxBytes?: number): Promise<Uint8Array> => {
   let reader = input.getReader()
   let chunks: Uint8Array[] = []
   let total = 0
+  let released = false
 
   try {
     for (;;) {
@@ -289,11 +339,21 @@ let collectStream = async (input: ByteStream): Promise<Uint8Array> => {
       if (value !== undefined && value.length > 0) {
         chunks.push(value)
         total += value.length
+        if (maxBytes !== undefined && total > maxBytes) {
+          // Stop the producer rather than draining a message we are rejecting
+          released = true
+          if (reader.cancel !== undefined) {
+            try { await reader.cancel() } catch (error) { /* already closed */ }
+          } else {
+            reader.releaseLock()
+          }
+          throw new EmailTooLargeError(total, maxBytes)
+        }
       }
       if (done) break
     }
   } finally {
-    reader.releaseLock()
+    if (!released) reader.releaseLock()
   }
 
   if (chunks.length === 1) return chunks[0]
