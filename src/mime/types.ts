@@ -6,7 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 import { htmlToText, textToHtml } from './html'
-import type { ByteStream } from './parser'
+import type { ByteStream, ParseOptions } from './parser'
 
 /** Unique ID representing a MIME part within a message (index into Email.parts) */
 export type EmailPartId = number
@@ -631,13 +631,15 @@ export class Email {
    * 8-bit content, and returns undefined only when the input has no headers
    * at all. This is the parser you normally want.
    *
-   * Pass `maxBytes` to reject oversized messages; exceeding it throws
-   * `EmailTooLargeError`.
+   * Options: `maxBytes` rejects oversized messages with `EmailTooLargeError`,
+   * and `encoding` states how to turn string input into bytes (default
+   * `'latin1'`, which is byte-preserving). Passing a `Uint8Array` is
+   * unambiguous and is the recommended path.
    */
-  static parse: (rawMessage: Uint8Array | string, maxBytes?: number) => Email | undefined
+  static parse: (rawMessage: Uint8Array | string, options?: ParseOptions) => Email | undefined
 
   /** Like `parse`, but stops after the headers */
-  static parseHeaders: (rawMessage: Uint8Array | string, maxBytes?: number) => Email | undefined
+  static parseHeaders: (rawMessage: Uint8Array | string, options?: ParseOptions) => Email | undefined
 
   /**
    * Reads a byte stream to completion, then parses it -- for runtimes that
@@ -649,10 +651,10 @@ export class Email {
    * `maxBytes` is enforced while reading and cancels the stream as soon as it
    * is exceeded, so an oversized message is never fully buffered.
    */
-  static parseStream: (input: ByteStream, maxBytes?: number) => Promise<Email | undefined>
+  static parseStream: (input: ByteStream, options?: ParseOptions) => Promise<Email | undefined>
 
   /** Like `parseStream`, but stops after the headers */
-  static parseStreamHeaders: (input: ByteStream, maxBytes?: number) => Promise<Email | undefined>
+  static parseStreamHeaders: (input: ByteStream, options?: ParseOptions) => Promise<Email | undefined>
 
   /**
    * Parses a message and validates it against the full RFC5322 grammar,

@@ -34,7 +34,7 @@ The API and behavior follow [Stalwart Labs' `mail-parser`](https://github.com/st
 
 ## How to use
 
-`Email.parse` takes a message as bytes or a string and returns an `Email` — the parsed message, headers and MIME structure together. It is tolerant and total: it never throws, accepts any line endings, and returns `undefined` only when the input contains no headers at all.
+`Email.parse` takes a message as bytes and returns an `Email` — the parsed message, headers and MIME structure together. It is tolerant: it accepts any line endings and 8-bit content, and returns `undefined` only when the input contains no headers at all.
 
 ```typescript
 import { Email } from 'typescript-email-parser';
@@ -88,9 +88,21 @@ export default {
 
 `parseStream` reads the stream to completion and then parses — it does not consume it incrementally. The parser needs random access to the whole message (it backtracks, hands out views into the raw bytes, and records absolute part offsets). See [docs/streaming.md](docs/streaming.md) for what a truly incremental parser would involve.
 
+### Bytes and strings
+
+A message is bytes; a JavaScript string is UTF-16 text. **Passing a `Uint8Array` or `Buffer` is unambiguous and is the recommended path.**
+
+String input is converted using the `encoding` option, which defaults to `'latin1'` — one character per byte, so a file read with `readFileSync(path, 'latin1')` round-trips exactly. A character above `U+00FF` cannot be a single byte and throws `EmailEncodingError` rather than being silently truncated:
+
+```typescript
+Email.parse(readFileSync('./hello.eml'))                     // bytes: unambiguous
+Email.parse(readFileSync('./hello.eml', 'latin1'))           // latin1 string: exact
+Email.parse('Subject: café\r\n\r\nbody\r\n', { encoding: 'utf-8' })  // text: encode first
+```
+
 ### Limiting message size
 
-Attachment sizes are attacker-controlled, so `parse` and `parseStream` (and their headers-only variants) take an optional byte limit. Exceeding it throws `EmailTooLargeError`; without it, parsing is total and never throws.
+Attachment sizes are attacker-controlled, so every parse entry point takes an optional byte limit. Exceeding it throws `EmailTooLargeError`.
 
 ```typescript
 import { Email, EmailTooLargeError } from 'typescript-email-parser'
@@ -98,7 +110,7 @@ import { Email, EmailTooLargeError } from 'typescript-email-parser'
 const GMAIL_LIMIT = 25 * 1024 * 1024
 
 try {
-  let email = Email.parse(raw, GMAIL_LIMIT)
+  let email = Email.parse(raw, { maxBytes: GMAIL_LIMIT })
 } catch (error) {
   if (error instanceof EmailTooLargeError) {
     console.warn(`rejected ${error.size} bytes, limit is ${error.maxBytes}`)
@@ -109,7 +121,7 @@ try {
 For `parseStream` the limit is enforced **while reading** and cancels the stream as soon as it is exceeded, so an oversized message is never fully buffered just to be rejected afterwards:
 
 ```typescript
-let email = await Email.parseStream(message.raw, GMAIL_LIMIT)
+let email = await Email.parseStream(message.raw, { maxBytes: GMAIL_LIMIT })
 ```
 
 If you only need the headers, `parseHeaders` stops at the blank line ending the header block and never decodes the body — on a 25 MB message that is 0.2 ms versus 581 ms for a full parse.
@@ -148,8 +160,9 @@ The raw body is reached through `message.raw_body()`, which is a view into the b
 
 Notes:
 
-- Reading files with `'latin1'` (or passing a `Uint8Array`) preserves raw bytes so charset decoding is exact; part offsets always refer to those raw bytes.
+- Part offsets always refer to the raw bytes, so `raw_body()` and `header_raw()` are views rather than copies.
 - `htmlToText` supports the common named HTML entities plus all numeric character references.
+- Aside from `EmailTooLargeError` and `EmailEncodingError`, both of which you opt into, parsing never throws.
 
 ## FAQ
 

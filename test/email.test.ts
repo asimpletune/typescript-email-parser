@@ -1,6 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 import { readFileSync } from 'fs'
-import { Email, DateTime, Mailbox } from '../src';
+import { Email, DateTime, Mailbox, EmailEncodingError } from '../src';
 
 let email = Email.parse(readFileSync('./test/resources/hello_world.eml', 'ascii'))!
 let reply = Email.parse(readFileSync('./test/resources/hello_world_reply.eml', 'ascii'))!
@@ -76,6 +76,63 @@ describe('parse is tolerant', () => {
   test('accepts bytes as well as strings', () => {
     let bytes = readFileSync('./test/resources/hello_world.eml')
     expect(Email.parse(new Uint8Array(bytes))!.subject()).toEqual('This is a test email')
+  })
+
+  describe('string input needs a stated encoding', () => {
+    let headers = 'From: a@b.c\r\nSubject: x\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n'
+    let text = 'Thís ís válíd ÚTF8 — em dash'
+
+    test('bytes are unambiguous and need no encoding', () => {
+      let email = Email.parse(Buffer.from(headers + text, 'utf8'))!
+      expect(email.body_text(0)).toEqual(text)
+    })
+
+    test("encoding: 'utf-8' encodes the string first", () => {
+      let email = Email.parse(headers + text, { encoding: 'utf-8' })!
+      expect(email.body_text(0)).toEqual(text)
+    })
+
+    test('a character above U+00FF is rejected rather than truncated', () => {
+      // The default is latin1, which is byte-preserving; '—' (U+2014) cannot
+      // be a single byte, and silently masking it would corrupt the message
+      expect(() => Email.parse(headers + text)).toThrow(EmailEncodingError)
+
+      try {
+        Email.parse(headers + text)
+        throw new Error('expected a throw')
+      } catch (error) {
+        expect(error).toBeInstanceOf(EmailEncodingError)
+        let e = error as EmailEncodingError
+        expect(e.charCode).toEqual(0x2014)
+        expect(headers.length + text.indexOf('—')).toEqual(e.index)
+      }
+    })
+
+    test('latin1 round-trips a file read with latin1', () => {
+      // This file has 8-bit content, so it exercises the high byte range
+      let path = './test/resources/eml/legacy/013.eml'
+      let fromString = Email.parse(readFileSync(path, 'latin1'))!
+      let fromBytes = Email.parse(new Uint8Array(readFileSync(path)))!
+      expect(Array.from(fromString.raw_message)).toEqual(Array.from(fromBytes.raw_message))
+      expect(fromString.raw_body_text()).toEqual(fromBytes.raw_body_text())
+    })
+
+    test('the encoding of one character no longer changes the whole string', () => {
+      // Previously a string was latin1 if every character fit in a byte and
+      // UTF-8 otherwise, so adding one character elsewhere flipped how all of
+      // it was read. Now the caller says which they meant, and the default is
+      // stable regardless of what else the string contains.
+      let accented = 'From: a@b.c\r\nSubject: café\r\n\r\nbody\r\n'
+
+      // Headers decode as UTF-8, so a hand-written JS string wants 'utf-8'
+      expect(Email.parse(accented, { encoding: 'utf-8' })!.subject()).toEqual('café')
+
+      // Under the byte-preserving default, 'é' is the single byte 0xE9, which
+      // is not valid UTF-8 -- the replacement character is the honest result
+      expect(Email.parse(accented)!.subject()).toEqual('caf�')
+      expect(Email.parse(accented)!.subject())
+        .toEqual(Email.parse(accented, { encoding: 'latin1' })!.subject())
+    })
   })
 
   test('returns undefined only when there are no headers at all', () => {

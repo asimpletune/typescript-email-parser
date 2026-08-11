@@ -103,16 +103,23 @@ let asciiBytes = (text: string): Uint8Array => {
 /**
  * Converts parser input into raw bytes.
  *
- * Strings whose characters are all <= 0xFF are treated as raw bytes, so a file
- * read with 'latin1' round-trips exactly. Anything else is encoded as UTF-8 by
- * the platform `TextEncoder`, which is a global in Node and in Workers.
+ * A message is bytes; a JavaScript string is UTF-16 text, so the conversion
+ * needs a stated encoding. This used to be inferred -- all characters <= 0xFF
+ * meant latin1, otherwise UTF-8 -- which made the interpretation of the whole
+ * string depend on a single character elsewhere in it. It is now explicit and
+ * defaults to latin1, which is byte-preserving.
  */
-let toBytes = (input: Uint8Array | string): Uint8Array => {
+let toBytes = (input: Uint8Array | string, encoding: 'latin1' | 'utf-8' = 'latin1'): Uint8Array => {
   if (typeof input !== 'string') return input
+  if (encoding === 'utf-8') return new TextEncoder().encode(input)
+
+  let bytes = new Uint8Array(input.length)
   for (let i = 0; i < input.length; i++) {
-    if (input.charCodeAt(i) > 0xff) return new TextEncoder().encode(input)
+    let code = input.charCodeAt(i)
+    if (code > 0xff) throw new EmailEncodingError(i, code)
+    bytes[i] = code
   }
-  return asciiBytes(input)
+  return bytes
 }
 
 /* Boundary seeking (ported from src/parsers/mime.rs) */
@@ -255,6 +262,49 @@ export class EmailTooLargeError extends Error {
   }
 }
 
+/**
+ * Thrown when string input contains a character that cannot be a single byte
+ * and no encoding was given. Pass bytes, or say which encoding you meant.
+ */
+export class EmailEncodingError extends Error {
+  /** Index of the offending character in the input string */
+  readonly index: number
+  /** Its UTF-16 code unit */
+  readonly charCode: number
+
+  constructor(index: number, charCode: number) {
+    super(
+      `character U+${charCode.toString(16).toUpperCase().padStart(4, '0')} at index ` +
+      `${index} is not a single byte. Pass a Uint8Array, or set ` +
+      `encoding: 'utf-8' if the string is text rather than raw bytes.`
+    )
+    this.name = 'EmailEncodingError'
+    this.index = index
+    this.charCode = charCode
+  }
+}
+
+/** Options accepted by every parse entry point */
+export interface ParseOptions {
+  /**
+   * Reject messages larger than this many bytes, throwing `EmailTooLargeError`.
+   * Attachment sizes are attacker-controlled, so this is worth setting.
+   */
+  maxBytes?: number
+
+  /**
+   * How to turn string input into bytes. Ignored when passing a `Uint8Array`.
+   *
+   * - `'latin1'` (default): one character per byte, so a file read with
+   *   `readFileSync(path, 'latin1')` round-trips exactly. A character above
+   *   U+00FF throws `EmailEncodingError` rather than being silently truncated.
+   * - `'utf-8'`: encode the string as UTF-8 first.
+   *
+   * Passing bytes avoids the question entirely and is the recommended path.
+   */
+  encoding?: 'latin1' | 'utf-8'
+}
+
 let checkSize = (size: number, maxBytes: number | undefined): void => {
   if (maxBytes !== undefined && size > maxBytes) throw new EmailTooLargeError(size, maxBytes)
 }
@@ -265,24 +315,24 @@ let checkSize = (size: number, maxBytes: number | undefined): void => {
  * at all.
  *
  * Pass `maxBytes` to reject oversized messages -- attacker-controlled
- * attachments are otherwise bounded only by available memory. Exceeding it
- * throws `EmailTooLargeError`, which is the one case where this function is
- * not total.
+ * attachments are otherwise bounded only by available memory. That and
+ * `EmailEncodingError` on unrepresentable string input are the only cases
+ * where this function is not total.
  */
 export let parseEmail = (
-  rawMessage: Uint8Array | string, maxBytes?: number
+  rawMessage: Uint8Array | string, options: ParseOptions = {}
 ): Email | undefined => {
-  let bytes = toBytes(rawMessage)
-  checkSize(bytes.length, maxBytes)
+  let bytes = toBytes(rawMessage, options.encoding)
+  checkSize(bytes.length, options.maxBytes)
   return parseImpl(bytes, MAX_NESTED_ENCODED, false)
 }
 
 /** Parses only the headers of a raw message */
 export let parseEmailHeaders = (
-  rawMessage: Uint8Array | string, maxBytes?: number
+  rawMessage: Uint8Array | string, options: ParseOptions = {}
 ): Email | undefined => {
-  let bytes = toBytes(rawMessage)
-  checkSize(bytes.length, maxBytes)
+  let bytes = toBytes(rawMessage, options.encoding)
+  checkSize(bytes.length, options.maxBytes)
   return parseImpl(bytes, MAX_NESTED_ENCODED, true)
 }
 
@@ -295,16 +345,16 @@ export let parseEmailHeaders = (
  * docs/streaming.md.
  */
 export let parseEmailStream = async (
-  input: ByteStream, maxBytes?: number
+  input: ByteStream, options: ParseOptions = {}
 ): Promise<Email | undefined> => {
-  return parseEmail(await collectStream(input, maxBytes), maxBytes)
+  return parseEmail(await collectStream(input, options.maxBytes), options)
 }
 
 /** Like `parseEmailStream`, but parses only the headers */
 export let parseEmailStreamHeaders = async (
-  input: ByteStream, maxBytes?: number
+  input: ByteStream, options: ParseOptions = {}
 ): Promise<Email | undefined> => {
-  return parseEmailHeaders(await collectStream(input, maxBytes), maxBytes)
+  return parseEmailHeaders(await collectStream(input, options.maxBytes), options)
 }
 
 /**

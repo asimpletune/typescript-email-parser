@@ -132,10 +132,10 @@ describe('size limits', () => {
   let raw = messageWithAttachment(2 * 1024 * 1024)
 
   test('parse throws EmailTooLargeError past maxBytes', () => {
-    expect(() => Email.parse(raw, 1024)).toThrow(EmailTooLargeError)
+    expect(() => Email.parse(raw, { maxBytes: 1024 })).toThrow(EmailTooLargeError)
 
     try {
-      Email.parse(raw, 1024)
+      Email.parse(raw, { maxBytes: 1024 })
       throw new Error('expected a throw')
     } catch (error) {
       expect(error).toBeInstanceOf(EmailTooLargeError)
@@ -146,21 +146,21 @@ describe('size limits', () => {
   })
 
   test('parse accepts a message at or under the limit', () => {
-    expect(Email.parse(raw, raw.length)).toBeDefined()
-    expect(Email.parse(raw, GMAIL_LIMIT)).toBeDefined()
+    expect(Email.parse(raw, { maxBytes: raw.length })).toBeDefined()
+    expect(Email.parse(raw, { maxBytes: GMAIL_LIMIT })).toBeDefined()
   })
 
   test('rejecting an oversized message is cheap', () => {
     let [, ms] = timed(() => {
-      try { Email.parse(raw, 1024) } catch (error) { /* expected */ }
+      try { Email.parse(raw, { maxBytes: 1024 }) } catch (error) { /* expected */ }
     })
     // The limit is checked before any parsing happens
     expect(ms).toBeLessThan(100)
   })
 
   test('parseHeaders honours maxBytes too', () => {
-    expect(() => Email.parseHeaders(raw, 1024)).toThrow(EmailTooLargeError)
-    expect(Email.parseHeaders(raw, raw.length)).toBeDefined()
+    expect(() => Email.parseHeaders(raw, { maxBytes: 1024 })).toThrow(EmailTooLargeError)
+    expect(Email.parseHeaders(raw, { maxBytes: raw.length })).toBeDefined()
   })
 
   test('parseStream enforces the limit while reading, not after', async () => {
@@ -177,7 +177,7 @@ describe('size limits', () => {
       },
     })
 
-    await expect(Email.parseStream(counting, 256 * 1024)).rejects.toThrow(EmailTooLargeError)
+    await expect(Email.parseStream(counting, { maxBytes: 256 * 1024 })).rejects.toThrow(EmailTooLargeError)
 
     // The stream was cancelled early rather than drained to completion
     expect(consumed).toBeLessThan(raw.length)
@@ -185,13 +185,13 @@ describe('size limits', () => {
   })
 
   test('parseStream accepts a stream under the limit', async () => {
-    let email = await Email.parseStream(streamOf(raw, 64 * 1024), GMAIL_LIMIT)
+    let email = await Email.parseStream(streamOf(raw, 64 * 1024), { maxBytes: GMAIL_LIMIT })
     expect(email).toBeDefined()
     expect(email!.subject()).toEqual('large attachment')
   })
 
   test('parseStreamHeaders honours maxBytes too', async () => {
-    await expect(Email.parseStreamHeaders(streamOf(raw, 4096), 8192))
+    await expect(Email.parseStreamHeaders(streamOf(raw, 4096), { maxBytes: 8192 }))
       .rejects.toThrow(EmailTooLargeError)
   })
 })
@@ -237,8 +237,8 @@ describe('text decoding baselines', () => {
     let raw = 'From: sender@example.com\r\nSubject: utf8\r\n' +
       'Content-Type: text/plain; charset=utf-8\r\n\r\n' + body
 
-    Email.parse(raw)
-    let [email, ms] = timed(() => Email.parse(raw))
+    Email.parse(raw, { encoding: 'utf-8' })
+    let [email, ms] = timed(() => Email.parse(raw, { encoding: 'utf-8' }))
     expect(email!.body_text(0)!.length).toEqual(body.length)
 
     // Encoded by the platform TextEncoder; the hand-rolled encoder it replaced
@@ -248,7 +248,7 @@ describe('text decoding baselines', () => {
     if (typeof global.gc === 'function') {
       global.gc!(); global.gc!()
       let before = process.memoryUsage().heapUsed
-      Email.parse(raw)
+      Email.parse(raw, { encoding: 'utf-8' })
       let afterParse = process.memoryUsage().heapUsed
       global.gc!(); global.gc!()
       let retained = process.memoryUsage().heapUsed

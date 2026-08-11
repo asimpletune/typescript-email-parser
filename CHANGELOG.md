@@ -1,6 +1,6 @@
 Changelog
 
-## Unreleased
+## v1.0.0
 
 - add MIME body parsing (RFC2045-RFC2049) with an API modeled on
   stalwartlabs/mail-parser: multipart trees, base64/quoted-printable
@@ -10,6 +10,10 @@ Changelog
   `MessageParser`, `Message`, `MessagePart` and friends
 - test against mail-parser's message corpus (108 messages, LF and CRLF
   forms) with byte-exact agreement on the parsed body structure
+First stable release. The library now parses whole messages -- headers *and*
+MIME body structure -- with behavior verified against stalwartlabs/mail-parser.
+Everything below is relative to v0.1.3.
+
 - **BREAKING**: remove `Email.body`. The raw body is now reached through
   `email.message.raw_body()` / `raw_body_text()`, which is a view into the
   bytes the parser already holds instead of a second copy rebuilt from the
@@ -57,10 +61,20 @@ Changelog
   growable `Uint8Array` the same message parses in 581 ms with no measurable
   amplification -- a 9x speedup, and one less denial-of-service vector on
   memory-limited runtimes
-- add an optional `maxBytes` limit to `parse`, `parseHeaders`, `parseStream`
-  and `parseStreamHeaders`, throwing the new `EmailTooLargeError` when it is
-  exceeded. For the stream variants the limit is enforced while reading and
-  cancels the stream, so an oversized message is never fully buffered
+- add a `ParseOptions` argument to every parse entry point:
+  - `maxBytes` rejects oversized messages with `EmailTooLargeError`. For the
+    stream variants it is enforced while reading and cancels the stream, so an
+    oversized message is never fully buffered just to be rejected
+  - `encoding` states how string input becomes bytes. Previously this was
+    inferred -- all characters <= 0xFF meant latin1, otherwise UTF-8 -- so one
+    character could flip how the entire string was read. It now defaults to
+    `'latin1'` (byte-preserving) and a character above U+00FF throws
+    `EmailEncodingError` instead of being silently truncated. Passing a
+    `Uint8Array` avoids the question entirely
+- **BREAKING**: `package.json` now sets `files`, so the published tarball
+  carries `dist` and the changelog only. It was shipping 392 files and 5.7 MB,
+  including the entire 331-file test corpus; it is now 34 files and 612 kB.
+  Adds `exports` and `engines` (`node >= 18`)
 - speed up text decoding on large parts. Single-byte charset decoding and
   `raw_body_text` appended one character at a time; both now build in chunks,
   which is ~10x and ~15x faster respectively on an 8 MB part. String input
