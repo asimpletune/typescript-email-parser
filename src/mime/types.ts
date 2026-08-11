@@ -1,14 +1,15 @@
 /*
- * MIME message types: Message, MessagePart, PartType and header values.
+ * MIME message types: Email, EmailPart, PartType and header values.
  *
  * The API mirrors stalwartlabs/mail-parser (src/lib.rs, src/core/*)
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 import { htmlToText, textToHtml } from './html'
+import type { ByteStream } from './parser'
 
-/** Unique ID representing a MIME part within a message (index into Message.parts) */
-export type MessagePartId = number
+/** Unique ID representing a MIME part within a message (index into Email.parts) */
+export type EmailPartId = number
 
 /**
  * Canonical (snake_case) ids for well-known header names, keyed by their
@@ -439,8 +440,8 @@ export type PartType =
   | { kind: 'html'; value: string }
   | { kind: 'binary'; value: Uint8Array }
   | { kind: 'inline_binary'; value: Uint8Array }
-  | { kind: 'message'; value: Message }
-  | { kind: 'multipart'; value: MessagePartId[] }
+  | { kind: 'message'; value: Email }
+  | { kind: 'multipart'; value: EmailPartId[] }
 
 let headerText = (value: HeaderValue | undefined): string | undefined => {
   return value !== undefined && value.kind === 'text' ? value.value : undefined
@@ -460,7 +461,7 @@ export let headerValue = (headers: Header[], name: string): HeaderValue | undefi
 }
 
 /** MIME message part */
-export class MessagePart {
+export class EmailPart {
   headers: Header[]
   is_encoding_problem: boolean
   body: PartType
@@ -551,12 +552,12 @@ export class MessagePart {
   }
 
   /** Returns the nested message when this part contains one */
-  message(): Message | undefined {
+  message(): Email | undefined {
     return this.body.kind === 'message' ? this.body.value : undefined
   }
 
   /** Returns the child part ids of a multipart container */
-  sub_parts(): MessagePartId[] | undefined {
+  sub_parts(): EmailPartId[] | undefined {
     return this.body.kind === 'multipart' ? this.body.value : undefined
   }
 
@@ -597,17 +598,66 @@ export class MessagePart {
 }
 
 /** An RFC 5322/RFC 822 message with its parsed MIME structure */
-export class Message {
+export class Email {
   /** Part ids of the parts to display as the HTML body */
-  html_body: MessagePartId[] = []
+  html_body: EmailPartId[] = []
   /** Part ids of the parts to display as the plain text body */
-  text_body: MessagePartId[] = []
+  text_body: EmailPartId[] = []
   /** Part ids of the attachments */
-  attachments: MessagePartId[] = []
+  attachments: EmailPartId[] = []
   /** All MIME parts of the message; part 0 is the root part */
-  parts: MessagePart[] = []
+  parts: EmailPart[] = []
   /** The raw message bytes the part offsets refer to */
   raw_message: Uint8Array = new Uint8Array(0)
+
+  /**
+   * Trace and resent field blocks -- trace fields grouped with the optional
+   * fields that follow them, so you can tell which headers belong to the same
+   * hop. Populated only by `Email.parseStrict`, since the grouping comes from
+   * the RFC5322 grammar; `parse` leaves it undefined.
+   *
+   * Note that the grammar's `trace := return_path? received+` requires the
+   * trace fields to be contiguous at the very start of the header block. Real
+   * messages usually interleave them (Return-Path, Message-ID, Received...),
+   * so in practice this is often empty -- it is empty for all 107 messages in
+   * the test corpus. Use `received_all()` for the Received headers themselves.
+   */
+  prepended?: PrependedFieldBlock[]
+
+  /**
+   * Parses a message into its MIME structure.
+   *
+   * Fast, tolerant and total: it never throws, accepts any line endings and
+   * 8-bit content, and returns undefined only when the input has no headers
+   * at all. This is the parser you normally want.
+   */
+  static parse: (rawMessage: Uint8Array | string) => Email | undefined
+
+  /** Like `parse`, but stops after the headers */
+  static parseHeaders: (rawMessage: Uint8Array | string) => Email | undefined
+
+  /**
+   * Reads a byte stream to completion, then parses it -- for runtimes that
+   * deliver mail as a stream, such as Cloudflare Workers' `message.raw`.
+   *
+   * The stream is buffered before parsing, not consumed incrementally; see
+   * docs/streaming.md for why, and what an incremental parser would take.
+   */
+  static parseStream: (input: ByteStream) => Promise<Email | undefined>
+
+  /** Like `parseStream`, but stops after the headers */
+  static parseStreamHeaders: (input: ByteStream) => Promise<Email | undefined>
+
+  /**
+   * Parses a message and validates it against the full RFC5322 grammar,
+   * returning undefined when it does not conform.
+   *
+   * This runs the PEG grammar in addition to the MIME parser, so it is around
+   * 130x slower than `parse` and requires CRLF line endings -- an LF-only
+   * message is not valid RFC5322 and yields undefined. In exchange you get a
+   * real validity check and `prepended`, the trace/resent field blocks.
+   */
+  static parseStrict: (input: string) => Email | undefined
 
   /** Returns false when at least one header field was successfully parsed */
   is_empty(): boolean {
@@ -615,7 +665,7 @@ export class Message {
   }
 
   /** Returns the root message part */
-  root_part(): MessagePart {
+  root_part(): EmailPart {
     return this.parts[0]
   }
 
@@ -744,7 +794,7 @@ export class Message {
 
   /** Returns the Subject header */
   subject(): string | undefined { return this.textHeader('subject') }
-  /** Returns the Message-ID header */
+  /** Returns the Email-ID header */
   message_id(): string | undefined { return this.textHeader('message_id') }
   /** Returns the In-Reply-To header */
   in_reply_to(): HeaderValue { return this.header('in_reply_to') || { kind: 'empty' } }
@@ -752,24 +802,24 @@ export class Message {
   references(): HeaderValue { return this.header('references') || { kind: 'empty' } }
 
   /** Returns a message part by id */
-  part(pos: MessagePartId): MessagePart | undefined {
+  part(pos: EmailPartId): EmailPart | undefined {
     return this.parts[pos]
   }
 
   /** Returns an inline HTML body part by position */
-  html_part(pos: number): MessagePart | undefined {
+  html_part(pos: number): EmailPart | undefined {
     let id = this.html_body[pos]
     return id !== undefined ? this.parts[id] : undefined
   }
 
   /** Returns an inline text body part by position */
-  text_part(pos: number): MessagePart | undefined {
+  text_part(pos: number): EmailPart | undefined {
     let id = this.text_body[pos]
     return id !== undefined ? this.parts[id] : undefined
   }
 
   /** Returns an attachment by position */
-  attachment(pos: number): MessagePart | undefined {
+  attachment(pos: number): EmailPart | undefined {
     let id = this.attachments[pos]
     return id !== undefined ? this.parts[id] : undefined
   }
@@ -787,17 +837,17 @@ export class Message {
   }
 
   /** Returns the plain text body parts */
-  text_parts(): MessagePart[] {
+  text_parts(): EmailPart[] {
     return this.text_body.map(id => this.parts[id]).filter(p => p !== undefined)
   }
 
   /** Returns the HTML body parts */
-  html_parts(): MessagePart[] {
+  html_parts(): EmailPart[] {
     return this.html_body.map(id => this.parts[id]).filter(p => p !== undefined)
   }
 
   /** Returns the attachment parts */
-  attachment_parts(): MessagePart[] {
+  attachment_parts(): EmailPart[] {
     return this.attachments.map(id => this.parts[id]).filter(p => p !== undefined)
   }
 
@@ -854,3 +904,44 @@ export let previewText = (text: string, maxLen: number): string => {
   }
   return text
 }
+
+/* ------------------------------------------------------------------------ *
+ * Trace and resent field blocks.
+ *
+ * These come from the strict RFC5322 layer, which groups trace fields with
+ * the optional fields that follow them so you can tell which headers belong
+ * to the same hop. The MIME layer keeps headers as a flat list and has no
+ * equivalent, so `Email.prepended` is populated only by `Email.parseStrict`.
+ * ------------------------------------------------------------------------ */
+
+export type resent_field_kind = 'resent_date' | 'resent_from' | 'resent_sender' | 'resent_to' | 'resent_cc' | 'resent_bcc' | 'resent_msg_id' | 'resent_reply_to'
+export interface ResentFieldKind { kind: resent_field_kind }
+export interface ResentDate extends ResentFieldKind { resent_date: DateTime, kind: 'resent_date' }
+export interface ResentFrom extends ResentFieldKind { resent_from: Mailbox[], kind: 'resent_from' }
+export interface ResentSender extends ResentFieldKind { resent_sender: Mailbox, kind: 'resent_sender' }
+export interface ResentTo extends ResentFieldKind { resent_to: (Mailbox | Group)[], kind: 'resent_to' }
+export interface ResentCc extends ResentFieldKind { resent_cc: (Mailbox | Group)[], kind: 'resent_cc' }
+export interface ResentBcc extends ResentFieldKind { resent_bcc: (Mailbox | Group)[] | undefined, kind: 'resent_bcc' }
+export interface ResentMsgId extends ResentFieldKind { resent_msg_id: string, kind: 'resent_msg_id' }
+export interface ResentReplyTo extends ResentFieldKind { resent_reply_to: (Mailbox | Group)[], kind: 'resent_reply_to' }
+export type ResentField = ResentDate | ResentFrom | ResentSender | ResentTo | ResentCc | ResentBcc | ResentMsgId | ResentReplyTo
+
+export interface TraceField {
+  return_path: Mailbox | undefined
+  received: ReceivedToken[]
+}
+
+export interface ObsoleteTraceField {
+  return_path: Mailbox | undefined
+  received: (string | Mailbox)[]
+}
+
+export interface ReceivedToken {
+  date_time: DateTime
+  received_token: (string | Mailbox)[]
+}
+
+export type OptionalField = { name: string, body: string }
+export type PrependedFieldBlock = { trace: TraceField, optional_fields: OptionalField[], kind: 'TraceFieldBlock' }
+  | { trace: ObsoleteTraceField, optional_fields: OptionalField[], kind: 'ObsoleteTraceFieldBlock' }
+  | { resent: ResentField[], kind: 'ResentFieldBlock' }

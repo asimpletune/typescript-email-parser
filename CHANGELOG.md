@@ -25,14 +25,31 @@ Changelog
   `bcc()`, `reply_to()`, `sender()`, `date()`, `subject()`, `message_id()`,
   `received()` and `received_all()`
 - **BREAKING**: the strict RFC5322 layer and the MIME layer now share their
-  value types, so `email.from` and `email.message.from()` produce the same
-  objects. `Mailbox` is `{ name?, address? }` (was `{ name?, email }`, with
+  value types. `Mailbox` is `{ name?, address? }` (was `{ name?, email }`, with
   `email` required — which could not represent `From: Whomever`), `Group` is
   `{ name?, addresses }` (was `{ display_name, group_list? }`), and `DateTime`
   stores numbers with `to_date()`, `to_rfc3339()`, `to_rfc822()`,
   `to_timestamp()` and `day_of_week()` (was string fields only)
 - fix the sign of the obsolete North American timezone names in the strict
   layer: `EST` is now -0500 rather than +0500, matching RFC5322 § 4.3
+- **BREAKING**: `Email` is now the message. `Message`/`MessagePart` are gone;
+  the parsed structure and the header accessors live on `Email` itself, so
+  `email.message.from()` is now `email.from()` and there is no wrapper object
+- **BREAKING**: `MessageParser` is removed. Use the `Email` statics:
+  - `Email.parse(bytes | string)` — the fast, tolerant MIME parser. This is
+    now the default path, so parsing no longer runs the PEG grammar
+  - `Email.parseHeaders(...)` — headers only
+  - `Email.parseStream(stream)` / `parseStreamHeaders(...)` — read a byte
+    stream to completion, then parse (for Cloudflare Workers' `message.raw`)
+  - `Email.parseStrict(string)` — additionally validates against the full
+    RFC5322 grammar, returning undefined when the message does not conform.
+    ~130x slower; requires CRLF. This is where `prepended` comes from
+- **BREAKING**: the typed RFC5322 fields are now methods sourced from the
+  parsed headers: `email.subject` is `email.subject()`, `email.orig_date` is
+  `email.date()`, `email.from` is `email.from()` returning an `Address`
+- fix `received_token` in the grammar to try `domain` before `word`, so
+  dotted hostnames in a Received field parse. Previously `a.example.com`
+  stopped at `a` and the whole trace field failed to match
 - document why the parser cannot consume a byte stream incrementally, and
   what a real streaming implementation would take, in `docs/streaming.md`
 

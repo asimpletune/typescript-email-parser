@@ -1,8 +1,7 @@
 import { describe, expect, test } from '@jest/globals'
 import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
-import { Email } from '../src/email'
-import { MessageParser, Message, MessagePart, PartType, HeaderValue, Host, Mailbox, DateTime, htmlToText, textToHtml, base64Decode, quotedPrintableDecode } from '../src/mime'
+import { Email, EmailPart, PartType, HeaderValue, Host, Mailbox, DateTime, htmlToText, textToHtml, base64Decode, quotedPrintableDecode } from '../src'
 import { parseAddress } from '../src/mime/address'
 import { parseDate } from '../src/mime/date'
 import { decodeRfc2047 } from '../src/mime/decoders'
@@ -82,7 +81,7 @@ let projectMailbox = (m: Mailbox): any => ({
   address: m.address !== undefined ? m.address : null,
 })
 
-let projectHeaders = (part: MessagePart): any =>
+let projectHeaders = (part: EmailPart): any =>
   part.headers.map(h => ({ name: h.name, value: projectValue(h.value) }))
 
 // mail-parser serializes unknown header names as {other: "..."} and writes an
@@ -111,7 +110,7 @@ let projectBody = (body: PartType): any => {
   }
 }
 
-let projectPart = (part: MessagePart): any => ({
+let projectPart = (part: EmailPart): any => ({
   headers: projectHeaders(part),
   is_encoding_problem: part.is_encoding_problem,
   body: projectBody(part.body),
@@ -120,7 +119,7 @@ let projectPart = (part: MessagePart): any => ({
   offset_end: part.offset_end,
 })
 
-let projectMessage = (message: Message): any => ({
+let projectMessage = (message: Email): any => ({
   html_body: message.html_body,
   text_body: message.text_body,
   attachments: message.attachments,
@@ -157,16 +156,16 @@ describe('message corpus (stalwartlabs/mail-parser)', () => {
 
         test(`${base} (lf)`, () => {
           let expected = JSON.parse(readFileSync(join(dir, `${base}.json`), 'utf8'))
-          let message = new MessageParser().parse(stripCrlf(raw))
+          let message = Email.parse(stripCrlf(raw))
           expect(message).toBeDefined()
-          expect(projectMessage(message as Message)).toEqual(projectExpected(expected))
+          expect(projectMessage(message as Email)).toEqual(projectExpected(expected))
         })
 
         test(`${base} (crlf)`, () => {
           let expected = JSON.parse(readFileSync(join(dir, `${base}.crlf.json`), 'utf8'))
-          let message = new MessageParser().parse(addCrlf(raw))
+          let message = Email.parse(addCrlf(raw))
           expect(message).toBeDefined()
-          expect(projectMessage(message as Message)).toEqual(projectExpected(expected))
+          expect(projectMessage(message as Email)).toEqual(projectExpected(expected))
         })
       }
     })
@@ -270,7 +269,7 @@ describe('received parsing (stalwartlabs/mail-parser test set)', () => {
 })
 
 describe('typed header accessors', () => {
-  let message = new MessageParser().parse(readFileSync('./test/resources/hello_world.eml', 'latin1'))!
+  let message = Email.parse(readFileSync('./test/resources/hello_world.eml', 'latin1'))!
 
   test('from/to/cc return shared Mailbox objects', () => {
     let from = message.from()
@@ -364,7 +363,7 @@ describe('raw body', () => {
 
   test('matches the bytes between the headers and the end of the message', () => {
     let raw = read('./test/resources/hello_world.eml')
-    let message = new MessageParser().parse(raw)!
+    let message = Email.parse(raw)!
     let root = message.parts[0]
     let expected = Buffer.from(
       message.raw_message.subarray(root.offset_body, root.offset_end)
@@ -375,7 +374,7 @@ describe('raw body', () => {
   })
 
   test('is undefined for a message with no body', () => {
-    let message = new MessageParser().parse('Subject: no body here\r\n')!
+    let message = Email.parse('Subject: no body here\r\n')!
     expect(message.raw_body()).toBeUndefined()
     expect(message.raw_body_text()).toBeUndefined()
   })
@@ -386,7 +385,7 @@ describe('raw body', () => {
     let lfOnly = read('./test/resources/eml/rfc/000.eml').replace(/\r\n/g, '\n')
     expect(lfOnly).not.toContain('\r')
 
-    let body = new MessageParser().parse(lfOnly)!.raw_body_text()
+    let body = Email.parse(lfOnly)!.raw_body_text()
     expect(body).toBeDefined()
     expect(body).toContain('This is the preamble area of a multipart message')
   })
@@ -394,31 +393,66 @@ describe('raw body', () => {
   test('is not truncated by 8-bit content', () => {
     // The grammar's `text` rule is 7-bit and stops at the first high byte.
     let raw = read('./test/resources/eml/legacy/013.eml').replace(/\r?\n/g, '\r\n')
-    let body = new MessageParser().parse(raw)!.raw_body_text()!
+    let body = Email.parse(raw)!.raw_body_text()!
     expect(body.length).toBeGreaterThan(700)
     expect(body).toContain('Frösche')
   })
 })
 
-describe('Email integration', () => {
+describe('Email is the message', () => {
   let email = Email.parse(readFileSync('./test/resources/hello_world.eml', 'ascii'))!
 
-  test('exposes the parsed MIME structure', () => {
-    let message = email.message!
-    expect(message).toBeDefined()
+  test('exposes the parsed MIME structure directly', () => {
     // multipart/alternative with a text and an HTML part
-    expect(message.parts.length).toEqual(3)
-    expect(message.text_body).toEqual([1])
-    expect(message.html_body).toEqual([2])
-    expect(message.attachments).toEqual([])
-    expect(message.body_text(0)).toContain('Hello, world')
-    expect(message.body_html(0)).toContain('<html>')
-    expect(message.root_part().content_type()?.ctype()).toEqual('multipart')
-    expect(message.root_part().content_type()?.subtype()).toEqual('alternative')
+    expect(email.parts.length).toEqual(3)
+    expect(email.text_body).toEqual([1])
+    expect(email.html_body).toEqual([2])
+    expect(email.attachments).toEqual([])
+    expect(email.body_text(0)).toContain('Hello, world')
+    expect(email.body_html(0)).toContain('<html>')
+    expect(email.root_part().content_type()?.ctype()).toEqual('multipart')
+    expect(email.root_part().content_type()?.subtype()).toEqual('alternative')
   })
 
-  test('raw body is reached through message, not a field on Email', () => {
-    expect(email.message!.raw_body_text()).toContain('--Apple-Mail=_34F098F6-D5B7-4B8B-8443-7EC0348A5A0E')
+  test('there is no separate message wrapper', () => {
+    expect(email.raw_body_text()).toContain('--Apple-Mail=_34F098F6-D5B7-4B8B-8443-7EC0348A5A0E')
+    expect('message' in email).toBe(false)
     expect('body' in email).toBe(false)
+  })
+})
+
+describe('stream input', () => {
+  let raw = readFileSync('./test/resources/hello_world.eml')
+
+  let streamOf = (bytes: Buffer, chunkSize: number): ReadableStream<Uint8Array> => {
+    let offset = 0
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.length) {
+          controller.close()
+          return
+        }
+        controller.enqueue(new Uint8Array(bytes.subarray(offset, offset + chunkSize)))
+        offset += chunkSize
+      },
+    })
+  }
+
+  test('parseStream matches parse regardless of chunk size', async () => {
+    let direct = Email.parse(new Uint8Array(raw))!
+
+    for (let chunkSize of [1, 7, 512, 4096, raw.length * 2]) {
+      let streamed = await Email.parseStream(streamOf(raw, chunkSize))
+      expect(streamed).toBeDefined()
+      expect(projectMessage(streamed as Email)).toEqual(projectMessage(direct))
+      expect(streamed!.raw_message).toEqual(direct.raw_message)
+    }
+  })
+
+  test('parseStreamHeaders reads only the headers', async () => {
+    let email = await Email.parseStreamHeaders(streamOf(raw, 64))
+    expect(email).toBeDefined()
+    expect(email!.parts.length).toEqual(1)
+    expect(email!.subject()).toEqual('This is a test email')
   })
 })

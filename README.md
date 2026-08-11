@@ -34,66 +34,77 @@ The API and behavior follow [Stalwart Labs' `mail-parser`](https://github.com/st
 
 ## How to use
 
-You can get an `email` object by supplying a string to the `parse` function as shown below. Note that invalid strings will return `undefined`. (*See the [grammar](#the-grammar) below for precise description on valid strings.*)
+`Email.parse` takes a message as bytes or a string and returns an `Email` — the parsed message, headers and MIME structure together. It is tolerant and total: it never throws, accepts any line endings, and returns `undefined` only when the input contains no headers at all.
 
 ```typescript
 import { Email } from 'typescript-email-parser';
 import { readFileSync } from 'fs';
 
-// Create an instance by parsing an email as a string
-let email = Email.parse(readFileSync('./hello.eml', 'ascii'))!
+let email = Email.parse(readFileSync('./hello.eml'))!
 
-// Access the various email fields directly
-console.log(`Re: ${email.subject}`)
+console.log(`Re: ${email.subject()}`)
+console.log(email.body_text(0))
 ```
 
-The following properties and their types are available
+Typed header accessors:
 
 ```typescript
+email.from()        // Address: { kind: 'list', value: Mailbox[] } or { kind: 'group', value: Group[] }
+email.to()
+email.cc()
+email.bcc()
+email.reply_to()
+email.sender()
+email.date()        // DateTime
+email.subject()     // string
+email.message_id()  // string
+email.received_all()// Received[]: from / by / for_ / with / tls_version / id / helo / date ...
 
-export class Email {
+email.header('X-Custom')     // any header, by wire name or canonical id
+email.header_values('comments')
+email.headers()              // every header, in order
+```
 
-  // Prepended Field Blocks
-  prepended?        : PrependedFieldBlock[]
+`Mailbox` is `{ name?: string, address?: string }` — **both optional**, because real messages contain `From: Whomever` with a display name and no address. `Group` is `{ name?: string, addresses: Mailbox[] }`. `DateTime` stores numbers and converts without reparsing:
 
-  // Normal email fields
-  to?               : NonemptyList<Address>
-  subject?          : string
-  from?             : NonemptyList<Mailbox>
-  cc?               : NonemptyList<Address>
-  bcc?              : NonemptyList<Address>
-  sender?           : Mailbox
-  reply_to?         : NonemptyList<Address>
-  orig_date?        : DateTime
-  message_id?       : string
-  in_reply_to?      : NonemptyList<string>
-  references?       : NonemptyList<string>
-  comments?         : string[]
-  keywords?         : string[][]
-  optional_fields?  : OptionalField[]
+```typescript
+email.date()?.to_date()      // a JavaScript Date
+email.date()?.to_rfc3339()   // '2023-06-20T20:28:11+02:00'
+email.date()?.to_timestamp() // seconds since the Unix epoch
+```
 
-  /** The parsed MIME structure of the body (see below) */
-  message?          : Message
+### Parsing from a stream
 
-  /* ... */
+Runtimes such as [Cloudflare Email Workers](https://developers.cloudflare.com/email-routing/email-workers/runtime-api/) deliver mail as a byte stream:
+
+```typescript
+export default {
+  async email(message, env, ctx) {
+    let email = await Email.parseStream(message.raw)
+    console.log(email?.body_text(0))
+  }
 }
 ```
 
-Having every field be optional allows emails that are in various states of completion to be validly parsed, and conforms more closely to the rfc5322 spec's grammar.
+`parseStream` reads the stream to completion and then parses — it does not consume it incrementally. The parser needs random access to the whole message (it backtracks, hands out views into the raw bytes, and records absolute part offsets). See [docs/streaming.md](docs/streaming.md) for what a truly incremental parser would involve.
 
-### Body parsing (MIME)
+### Strict RFC5322 validation
 
-`Email.parse` also exposes the parsed MIME structure of the body via the `message` property, and the underlying `MessageParser` can be used directly. The API mirrors [stalwartlabs/mail-parser](https://github.com/stalwartlabs/mail-parser):
+`Email.parseStrict` additionally runs the full RFC5322 PEG grammar, including the obsolete syntax of section 4, and returns `undefined` when the message does not conform:
 
 ```typescript
-import { Email, MessageParser } from 'typescript-email-parser'
-import { readFileSync } from 'fs'
+Email.parse(lfOnlyMessage)        // an Email — the MIME parser is line-ending tolerant
+Email.parseStrict(lfOnlyMessage)  // undefined — RFC5322 requires CRLF
+```
 
-let email = Email.parse(readFileSync('./hello.eml', 'latin1'))!
-let message = email.message!          // parsed MIME structure
+It is roughly **130× slower** than `parse` (7.4 ms vs 0.056 ms on a 2 KB message), so it is not on the default path. Use it when you need to *validate*, not merely to read. It also populates `email.prepended`, the trace/resent field blocks — though note the grammar requires trace fields to be contiguous at the start of the header block, which real messages rarely satisfy, so it is usually empty. For the Received headers themselves, use `received_all()`.
 
-// Or parse tolerantly without the strict RFC5322 header grammar:
-// let message = new MessageParser().parse(readFileSync('./hello.eml'))!
+### The MIME structure
+
+The `Email` *is* the message — the body structure is on the same object. The API mirrors [stalwartlabs/mail-parser](https://github.com/stalwartlabs/mail-parser):
+
+```typescript
+let message = Email.parse(readFileSync('./hello.eml'))!
 
 message.body_text(0)                  // decoded plain text body (converted from HTML if necessary)
 message.body_html(0)                  // decoded HTML body (converted from text if necessary)
@@ -109,48 +120,10 @@ message.raw_body_text()               // the same bytes as a string
 
 The raw body is reached through `message.raw_body()`, which is a view into the bytes the parser already holds rather than a second copy. It is line-ending and 8-bit tolerant, so it resolves even for messages the strict RFC5322 grammar cannot parse.
 
-### Parsing from a stream
-
-Not supported as an API. Runtimes that hand you a byte stream — such as [Cloudflare Email Workers](https://developers.cloudflare.com/email-routing/email-workers/runtime-api/), where the handler receives `message.raw` — should buffer it first:
-
-```typescript
-let parsed = new MessageParser().parse(
-  new Uint8Array(await new Response(message.raw).arrayBuffer())
-)
-```
-
-See [docs/streaming.md](docs/streaming.md) for why the parser cannot currently consume a stream incrementally, and what a real streaming implementation would involve.
-
-`MessageParser.parse` accepts a `Uint8Array` or a string, never throws, and makes a best effort on malformed messages (mirroring mail-parser's recovery behavior). Notes:
+Notes:
 
 - Reading files with `'latin1'` (or passing a `Uint8Array`) preserves raw bytes so charset decoding is exact; part offsets always refer to those raw bytes.
 - `htmlToText` supports the common named HTML entities plus all numeric character references.
-
-### Typed headers, shared between both layers
-
-Every header is fully parsed inside the MIME layer, including addresses, dates and `Received`:
-
-```typescript
-message.from()            // Address: { kind: 'list', value: Mailbox[] } or { kind: 'group', ... }
-message.to()
-message.date()            // DateTime
-message.subject()
-message.received_all()    // Received[]: from / by / for_ / with / tls_version / id / helo / date ...
-
-message.date()?.to_date()      // a JavaScript Date
-message.date()?.to_rfc3339()   // '2023-06-20T20:28:11+02:00'
-message.date()?.to_timestamp() // seconds since the Unix epoch
-```
-
-The two layers parse independently — the strict RFC5322 grammar and the tolerant MIME parser are separate — but they **produce the same value types**, so results are directly comparable:
-
-```typescript
-email.from                 // Mailbox[]  (strict RFC5322 grammar)
-email.message!.from()      // the same Mailbox objects (tolerant MIME parser)
-email.orig_date            // DateTime, identical to email.message!.date()
-```
-
-`Mailbox` is `{ name?: string, address?: string }` — **both optional**, because real messages contain `From: Whomever` with a display name and no address. `Group` is `{ name?: string, addresses: Mailbox[] }`. `DateTime` stores numbers, so it converts without reparsing.
 
 ## FAQ
 
@@ -169,7 +142,7 @@ A common way you can get this error is by copying a plain text email into an edi
 
 Also, as mentioned in point 2, that it's common for the the last `CRLF` to be left off when copying an email. If you add a `CRLF` line break at the end then you should be fine.
 
-Note that this applies only to the typed RFC5322 header fields (`subject`, `from`, `to`, ...). The MIME layer is line-ending tolerant, so `email.message` and `MessageParser` handle `LF`-only messages correctly. If the typed fields come back `undefined` but you still want the content, reach for `email.message`.
+Note that this applies only to `Email.parseStrict`, which validates against the RFC5322 grammar. `Email.parse` is line-ending tolerant and handles `LF`-only messages correctly — if `parseStrict` returns `undefined` but you still want the content, use `parse`.
 
 ## Contributing
 
@@ -345,7 +318,7 @@ trace           :=    return_path? received+
 return_path     :=    'Return-Path' ':' path CRLF
 path            :=    angle_addr | CFWS? '<' CFWS '>' CFWS?
 received        :=    'Received' ':' received_token* ';' date_time CRLF
-received_token  :=    word | angle_addr | addr_spec | domain
+received_token  :=    angle_addr | addr_spec | domain | word
 
 // § 3.6.8 Optional Fields
 // See: https://datatracker.ietf.org/doc/html/rfc5322#section-3.6.8

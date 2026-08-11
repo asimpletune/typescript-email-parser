@@ -1,6 +1,6 @@
 /*
  * The MIME message parser: parses a raw RFC 5322/RFC 822 message into a
- * Message with its full MIME part tree, decoding transfer encodings and
+ * Email with its full MIME part tree, decoding transfer encodings and
  * charsets along the way. Parsing is best-effort and never throws; malformed
  * messages are recovered as faithfully as possible.
  *
@@ -21,9 +21,9 @@ import {
   ContentType,
   Encoding,
   Header,
-  Message,
-  MessagePart,
-  MessagePartId,
+  Email,
+  EmailPart,
+  EmailPartId,
   PartType,
   headerValue,
 } from './types'
@@ -42,7 +42,7 @@ const enum MimeType {
   TextHtml,
   TextOther,
   Inline,
-  Message,
+  Email,
   Other,
 }
 
@@ -68,18 +68,18 @@ let mimeType = (
     } else if (ctype === 'image' || ctype === 'audio' || ctype === 'video') {
       return [false, true, false, MimeType.Inline]
     } else if (ctype === 'message' && (subtype === 'rfc822' || subtype === 'global')) {
-      return [false, false, false, MimeType.Message]
+      return [false, false, false, MimeType.Email]
     }
     return [false, false, false, MimeType.Other]
   } else if (parentContentType === MimeType.MultipartDigest) {
-    return [false, false, false, MimeType.Message]
+    return [false, false, false, MimeType.Email]
   } else {
     return [false, true, true, MimeType.TextPlain]
   }
 }
 
 class ParserState {
-  mimeType: MimeType = MimeType.Message
+  mimeType: MimeType = MimeType.Email
   mimeBoundary: Uint8Array | undefined = undefined
   inAlternative = false
   parts = 0
@@ -87,8 +87,8 @@ class ParserState {
   textParts = 0
   needHtmlBody = true
   needTextBody = true
-  partId: MessagePartId = 0
-  subPartIds: MessagePartId[] = []
+  partId: EmailPartId = 0
+  subPartIds: EmailPartId[] = []
   offsetHeader = 0
   offsetBody = 0
   offsetEnd = 0
@@ -236,30 +236,82 @@ let decodeTextPart = (bytes: Uint8Array, contentType: ContentType | undefined): 
 }
 
 /**
- * RFC 5322/RFC 822 message parser.
- *
- * The API mirrors mail-parser's MessageParser: `parse` makes a best effort to
- * parse the message and returns undefined only when no headers were found.
+ * A byte stream, structurally compatible with the Web `ReadableStream` used by
+ * Cloudflare Workers (`message.raw`), Node's `stream/web` and `fetch` bodies.
  */
-export class MessageParser {
-  /**
-   * Parses a raw message and returns a Message with its MIME structure, or
-   * undefined when the input contains no headers at all. Never throws.
-   */
-  parse(rawMessage: Uint8Array | string): Message | undefined {
-    return this.parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, false)
+export interface ByteStream {
+  getReader(): {
+    read(): Promise<{ done: boolean, value?: Uint8Array }>
+    releaseLock(): void
+  }
+}
+
+/**
+ * Parses a raw message into its MIME structure. Best-effort and total: it
+ * never throws, and returns undefined only when the input contains no headers
+ * at all.
+ */
+export let parseEmail = (rawMessage: Uint8Array | string): Email | undefined => {
+  return parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, false)
+}
+
+/** Parses only the headers of a raw message */
+export let parseEmailHeaders = (rawMessage: Uint8Array | string): Email | undefined => {
+  return parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, true)
+}
+
+/**
+ * Reads a byte stream to completion, then parses it.
+ *
+ * The stream is buffered before parsing rather than consumed incrementally:
+ * the parser needs random access to the whole message (it backtracks, hands
+ * out views into the raw bytes, and records absolute part offsets). See
+ * docs/streaming.md.
+ */
+export let parseEmailStream = async (input: ByteStream): Promise<Email | undefined> => {
+  return parseEmail(await collectStream(input))
+}
+
+/** Like `parseEmailStream`, but parses only the headers */
+export let parseEmailStreamHeaders = async (input: ByteStream): Promise<Email | undefined> => {
+  return parseEmailHeaders(await collectStream(input))
+}
+
+/** Reads a byte stream to completion and joins its chunks into one buffer */
+let collectStream = async (input: ByteStream): Promise<Uint8Array> => {
+  let reader = input.getReader()
+  let chunks: Uint8Array[] = []
+  let total = 0
+
+  try {
+    for (;;) {
+      let { done, value } = await reader.read()
+      if (value !== undefined && value.length > 0) {
+        chunks.push(value)
+        total += value.length
+      }
+      if (done) break
+    }
+  } finally {
+    reader.releaseLock()
   }
 
-  /** Parses only the headers of a raw message */
-  parse_headers(rawMessage: Uint8Array | string): Message | undefined {
-    return this.parseImpl(toBytes(rawMessage), MAX_NESTED_ENCODED, true)
-  }
+  if (chunks.length === 1) return chunks[0]
 
-  private parseImpl(rawMessage: Uint8Array, depth: number, skipBody: boolean): Message | undefined {
+  let result = new Uint8Array(total)
+  let offset = 0
+  for (let i = 0; i < chunks.length; i++) {
+    result.set(chunks[i], offset)
+    offset += chunks[i].length
+  }
+  return result
+}
+
+let parseImpl = (rawMessage: Uint8Array, depth: number, skipBody: boolean): Email | undefined => {
     let stream = new MessageStream(rawMessage)
-    let message = new Message()
+    let message = new Email()
     let state = new ParserState()
-    let stateStack: [ParserState, Message | undefined][] = []
+    let stateStack: [ParserState, Email | undefined][] = []
     let partHeaders: Header[] = []
 
     outer: for (;;) {
@@ -292,7 +344,7 @@ export class MessageParser {
             newState.needHtmlBody = state.needHtmlBody
             newState.needTextBody = state.needTextBody
             newState.partId = partId
-            message.parts.push(new MessagePart(
+            message.parts.push(new EmailPart(
               partHeaders,
               false,
               { kind: 'multipart', value: [] },
@@ -326,9 +378,9 @@ export class MessageParser {
         encoding === Encoding.QuotedPrintable ? decodeQuotedPrintableMime :
         mimePart
 
-      if (mime === MimeType.Message && encoding === Encoding.None) {
+      if (mime === MimeType.Email && encoding === Encoding.None) {
         let newState = new ParserState()
-        newState.mimeType = MimeType.Message
+        newState.mimeType = MimeType.Email
         newState.mimeBoundary = state.mimeBoundary
         state.mimeBoundary = undefined
         newState.needHtmlBody = true
@@ -336,7 +388,7 @@ export class MessageParser {
         newState.partId = message.parts.length
 
         message.attachments.push(message.parts.length)
-        message.parts.push(new MessagePart(
+        message.parts.push(new EmailPart(
           partHeaders,
           false,
           { kind: 'multipart', value: [] },
@@ -347,7 +399,7 @@ export class MessageParser {
         ))
         partHeaders = []
         stateStack.push([state, message])
-        message = new Message()
+        message = new Email()
         state = newState
         continue
       }
@@ -375,7 +427,7 @@ export class MessageParser {
       }
 
       let bodyPart: PartType
-      if (mime !== MimeType.Message) {
+      if (mime !== MimeType.Email) {
         let contentDisposition = ((): ContentType | undefined => {
           let cd = headerValue(partHeaders, 'content_disposition')
           return cd !== undefined && cd.kind === 'content_type' ? cd.value : undefined
@@ -392,7 +444,7 @@ export class MessageParser {
         // text regardless of encoding issues
         inline = inline ||
           (state.parts === 1 &&
-            state.mimeType === MimeType.Message &&
+            state.mimeType === MimeType.Email &&
             mime === MimeType.TextPlain &&
             isEncodingProblem)
 
@@ -432,7 +484,7 @@ export class MessageParser {
         message.attachments.push(message.parts.length)
 
         if (depth !== 0) {
-          let nestedMessage = this.parseImpl(bytes, depth - 1, false)
+          let nestedMessage = parseImpl(bytes, depth - 1, false)
           if (nestedMessage !== undefined) {
             nestedMessage.raw_message = bytes
             bodyPart = { kind: 'message', value: nestedMessage }
@@ -447,7 +499,7 @@ export class MessageParser {
       }
 
       // Add part
-      message.parts.push(new MessagePart(
+      message.parts.push(new EmailPart(
         partHeaders,
         isEncodingProblem,
         bodyPart,
@@ -461,11 +513,11 @@ export class MessageParser {
       if (state.mimeBoundary !== undefined) {
         // Currently processing a MIME part
         inner: for (;;) {
-          if (state.mimeType === MimeType.Message) {
+          if (state.mimeType === MimeType.Email) {
             // Finished processing a nested message, restore parent message from stack
             let top = stateStack.pop()
             if (top !== undefined && top[1] !== undefined) {
-              let [prevState, prevMessage] = top as [ParserState, Message]
+              let [prevState, prevMessage] = top as [ParserState, Email]
               let offsetEnd: number
               if (state.mimeBoundary !== undefined) {
                 let pos = Math.max(stream.offset() - (state.mimeBoundary.length + 2), 0)
@@ -606,8 +658,8 @@ export class MessageParser {
       message.parts[0].offset_end = rawMessage.length
       return message
     } else if (partHeaders.length > 0) {
-      // Message without a body
-      message.parts.push(new MessagePart(
+      // Email without a body
+      message.parts.push(new EmailPart(
         partHeaders,
         true,
         { kind: 'text', value: '' },
@@ -618,8 +670,7 @@ export class MessageParser {
       ))
       return message
     } else {
-      return undefined
-    }
+    return undefined
   }
 }
 
