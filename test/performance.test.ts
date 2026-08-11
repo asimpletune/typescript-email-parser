@@ -163,7 +163,7 @@ describe('size limits', () => {
     expect(Email.parseHeaders(raw, { maxBytes: raw.length })).toBeDefined()
   })
 
-  test('parseStream enforces the limit while reading, not after', async () => {
+  test('a stream limit is enforced while reading, not after', async () => {
     let chunkSize = 64 * 1024
     let consumed = 0
     let counting = new ReadableStream<Uint8Array>({
@@ -177,21 +177,21 @@ describe('size limits', () => {
       },
     })
 
-    await expect(Email.parseStream(counting, { maxBytes: 256 * 1024 })).rejects.toThrow(EmailTooLargeError)
+    await expect(Email.parse(counting, { maxBytes: 256 * 1024 })).rejects.toThrow(EmailTooLargeError)
 
     // The stream was cancelled early rather than drained to completion
     expect(consumed).toBeLessThan(raw.length)
     expect(consumed).toBeLessThanOrEqual(512 * 1024)
   })
 
-  test('parseStream accepts a stream under the limit', async () => {
-    let email = await Email.parseStream(streamOf(raw, 64 * 1024), { maxBytes: GMAIL_LIMIT })
+  test('parse accepts a stream under the limit', async () => {
+    let email = await Email.parse(streamOf(raw, 64 * 1024), { maxBytes: GMAIL_LIMIT })
     expect(email).toBeDefined()
     expect(email!.subject()).toEqual('large attachment')
   })
 
-  test('parseStreamHeaders honours maxBytes too', async () => {
-    await expect(Email.parseStreamHeaders(streamOf(raw, 4096), { maxBytes: 8192 }))
+  test('parseHeaders honours maxBytes on a stream too', async () => {
+    await expect(Email.parseHeaders(streamOf(raw, 4096), { maxBytes: 8192 }))
       .rejects.toThrow(EmailTooLargeError)
   })
 })

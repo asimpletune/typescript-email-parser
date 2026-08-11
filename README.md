@@ -34,7 +34,7 @@ The API and behavior follow [Stalwart Labs' `mail-parser`](https://github.com/st
 
 ## How to use
 
-`Email.parse` takes a message as bytes and returns an `Email` — the parsed message, headers and MIME structure together. It is tolerant: it accepts any line endings and 8-bit content, and returns `undefined` only when the input contains no headers at all.
+`Email.parse` takes a message as bytes, a string, or a readable byte stream, and returns an `Email` — the parsed message, headers and MIME structure together. It is tolerant: it accepts any line endings and 8-bit content, and returns `undefined` only when the input contains no headers at all.
 
 ```typescript
 import { Email } from 'typescript-email-parser';
@@ -75,18 +75,24 @@ email.date()?.to_timestamp() // seconds since the Unix epoch
 
 ### Parsing from a stream
 
-Runtimes such as [Cloudflare Email Workers](https://developers.cloudflare.com/email-routing/email-workers/runtime-api/) deliver mail as a byte stream:
+`parse` also accepts a readable byte stream, which is how runtimes such as [Cloudflare Email Workers](https://developers.cloudflare.com/email-routing/email-workers/runtime-api/) deliver mail. Given a stream it returns a promise, because reading a stream is genuinely asynchronous; given bytes or a string it returns the `Email` directly:
+
+```typescript
+Email.parse(bytes)          // Email | undefined
+Email.parse(string)         // Email | undefined
+await Email.parse(stream)   // Email | undefined
+```
 
 ```typescript
 export default {
   async email(message, env, ctx) {
-    let email = await Email.parseStream(message.raw)
+    let email = await Email.parse(message.raw, { maxBytes: 25 * 1024 * 1024 })
     console.log(email?.body_text(0))
   }
 }
 ```
 
-`parseStream` reads the stream to completion and then parses — it does not consume it incrementally. The parser needs random access to the whole message (it backtracks, hands out views into the raw bytes, and records absolute part offsets). See [docs/streaming.md](docs/streaming.md) for what a truly incremental parser would involve.
+A stream is **read to completion and then parsed** — it is not consumed incrementally, and there is no separate `parseStream` method precisely because that name would imply otherwise. The parser needs random access to the whole message: it backtracks, hands out views into the raw bytes, and records absolute part offsets. See [docs/streaming.md](docs/streaming.md) for the full reasoning, what an incremental parser would involve, and what to do if your concern is blocking rather than memory.
 
 ### Bytes and strings
 
@@ -118,10 +124,10 @@ try {
 }
 ```
 
-For `parseStream` the limit is enforced **while reading** and cancels the stream as soon as it is exceeded, so an oversized message is never fully buffered just to be rejected afterwards:
+When parsing a stream the limit is enforced **while reading** and cancels the stream as soon as it is exceeded, so an oversized message is never fully buffered just to be rejected afterwards:
 
 ```typescript
-let email = await Email.parseStream(message.raw, { maxBytes: GMAIL_LIMIT })
+let email = await Email.parse(message.raw, { maxBytes: GMAIL_LIMIT })
 ```
 
 If you only need the headers, `parseHeaders` stops at the blank line ending the header block and never decodes the body — on a 25 MB message that is 0.2 ms versus 581 ms for a full parse.

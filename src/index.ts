@@ -1,7 +1,5 @@
 import { Email } from './mime/types'
-import {
-  parseEmail, parseEmailHeaders, parseEmailStream, parseEmailStreamHeaders,
-} from './mime/parser'
+import { parseEmail, parseEmailHeaders } from './mime/parser'
 import { parseStrict } from './strict'
 
 /*
@@ -13,8 +11,6 @@ import { parseStrict } from './strict'
  */
 Email.parse = parseEmail
 Email.parseHeaders = parseEmailHeaders
-Email.parseStream = parseEmailStream
-Email.parseStreamHeaders = parseEmailStreamHeaders
 Email.parseStrict = (input: string): Email | undefined => {
   let prepended = parseStrict(input)
   if (prepended === undefined) return undefined

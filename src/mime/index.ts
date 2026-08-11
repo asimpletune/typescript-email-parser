@@ -5,8 +5,6 @@ export {
   ParseOptions,
   parseEmail,
   parseEmailHeaders,
-  parseEmailStream,
-  parseEmailStreamHeaders,
 } from './parser'
 export {
   Address,

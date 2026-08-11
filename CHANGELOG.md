@@ -21,10 +21,14 @@ Everything below is relative to v0.1.3.
   `Received` parsers, reachable as `from()`, `to()`, `cc()`, `bcc()`,
   `reply_to()`, `sender()`, `date()`, `subject()`, `message_id()`,
   `in_reply_to()`, `references()`, `received()` and `received_all()`
-- `Email.parseStream` and `parseStreamHeaders` for runtimes that deliver mail
-  as a byte stream, such as Cloudflare Email Workers. The stream is buffered
-  before parsing; `docs/streaming.md` records why an incremental parser is not
-  possible without redesigning the borrowing model, and what it would involve
+- `Email.parse` and `parseHeaders` accept bytes, a string, or a readable byte
+  stream. Given a stream they return a promise, because reading a stream is
+  genuinely asynchronous; given bytes or a string they return the `Email`
+  directly. There is no separate `parseStream`: a stream is read to completion
+  and then parsed, and a distinct name would imply an incremental capability
+  that does not exist. `docs/streaming.md` records why, what an incremental
+  parser would involve, and what to do when the concern is blocking rather
+  than memory
 - `Email.parseStrict`, the RFC5322 PEG grammar, now used for what it is good
   at: validating. It checks the grammar consumed the entire input, so LF-only
   input is correctly rejected. It also populates `prepended`, the trace/resent

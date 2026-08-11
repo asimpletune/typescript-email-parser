@@ -309,52 +309,69 @@ let checkSize = (size: number, maxBytes: number | undefined): void => {
   if (maxBytes !== undefined && size > maxBytes) throw new EmailTooLargeError(size, maxBytes)
 }
 
-/**
- * Parses a raw message into its MIME structure. Best-effort and total: it
- * never throws, and returns undefined only when the input contains no headers
- * at all.
- *
- * Pass `maxBytes` to reject oversized messages -- attacker-controlled
- * attachments are otherwise bounded only by available memory. That and
- * `EmailEncodingError` on unrepresentable string input are the only cases
- * where this function is not total.
- */
-export let parseEmail = (
-  rawMessage: Uint8Array | string, options: ParseOptions = {}
-): Email | undefined => {
-  let bytes = toBytes(rawMessage, options.encoding)
-  checkSize(bytes.length, options.maxBytes)
-  return parseImpl(bytes, MAX_NESTED_ENCODED, false)
+/** True when the input looks like a Web-style readable byte stream */
+let isByteStream = (input: unknown): input is ByteStream => {
+  return input !== null && typeof input === 'object' &&
+    typeof (input as ByteStream).getReader === 'function'
 }
 
-/** Parses only the headers of a raw message */
-export let parseEmailHeaders = (
-  rawMessage: Uint8Array | string, options: ParseOptions = {}
+let parseBytes = (
+  input: Uint8Array | string, options: ParseOptions, skipBody: boolean
 ): Email | undefined => {
-  let bytes = toBytes(rawMessage, options.encoding)
+  let bytes = toBytes(input, options.encoding)
   checkSize(bytes.length, options.maxBytes)
-  return parseImpl(bytes, MAX_NESTED_ENCODED, true)
+  return parseImpl(bytes, MAX_NESTED_ENCODED, skipBody)
 }
 
 /**
- * Reads a byte stream to completion, then parses it.
+ * Parses a message into its MIME structure.
  *
- * The stream is buffered before parsing rather than consumed incrementally:
- * the parser needs random access to the whole message (it backtracks, hands
- * out views into the raw bytes, and records absolute part offsets). See
- * docs/streaming.md.
+ * Accepts bytes, a string, or a readable byte stream. Given a stream it
+ * returns a promise, because reading the stream is genuinely asynchronous;
+ * given bytes or a string it returns the `Email` directly, since parsing
+ * itself is synchronous. A stream is read to completion before parsing
+ * begins -- see docs/streaming.md.
+ *
+ * Tolerant and best-effort: any line endings, 8-bit content, and malformed
+ * structure are all handled, and `undefined` comes back only when the input
+ * contains no headers at all. The only errors raised are `EmailTooLargeError`
+ * and `EmailEncodingError`, both of which you opt into.
  */
-export let parseEmailStream = async (
-  input: ByteStream, options: ParseOptions = {}
-): Promise<Email | undefined> => {
-  return parseEmail(await collectStream(input, options.maxBytes), options)
+export function parseEmail(
+  input: Uint8Array | string, options?: ParseOptions
+): Email | undefined
+export function parseEmail(
+  input: ByteStream, options?: ParseOptions
+): Promise<Email | undefined>
+export function parseEmail(
+  input: Uint8Array | string | ByteStream, options?: ParseOptions
+): Email | undefined | Promise<Email | undefined>
+export function parseEmail(
+  input: Uint8Array | string | ByteStream, options: ParseOptions = {}
+): Email | undefined | Promise<Email | undefined> {
+  if (isByteStream(input)) {
+    return collectStream(input, options.maxBytes).then(bytes => parseBytes(bytes, options, false))
+  }
+  return parseBytes(input, options, false)
 }
 
-/** Like `parseEmailStream`, but parses only the headers */
-export let parseEmailStreamHeaders = async (
-  input: ByteStream, options: ParseOptions = {}
-): Promise<Email | undefined> => {
-  return parseEmailHeaders(await collectStream(input, options.maxBytes), options)
+/** Like `parseEmail`, but stops at the blank line ending the header block */
+export function parseEmailHeaders(
+  input: Uint8Array | string, options?: ParseOptions
+): Email | undefined
+export function parseEmailHeaders(
+  input: ByteStream, options?: ParseOptions
+): Promise<Email | undefined>
+export function parseEmailHeaders(
+  input: Uint8Array | string | ByteStream, options?: ParseOptions
+): Email | undefined | Promise<Email | undefined>
+export function parseEmailHeaders(
+  input: Uint8Array | string | ByteStream, options: ParseOptions = {}
+): Email | undefined | Promise<Email | undefined> {
+  if (isByteStream(input)) {
+    return collectStream(input, options.maxBytes).then(bytes => parseBytes(bytes, options, true))
+  }
+  return parseBytes(input, options, true)
 }
 
 /**

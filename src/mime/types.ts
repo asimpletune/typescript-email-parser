@@ -627,34 +627,39 @@ export class Email {
   /**
    * Parses a message into its MIME structure.
    *
-   * Fast, tolerant and total: it never throws, accepts any line endings and
-   * 8-bit content, and returns undefined only when the input has no headers
-   * at all. This is the parser you normally want.
+   * Accepts bytes, a string, or a readable byte stream. Given a stream this
+   * returns a promise, because reading the stream is genuinely asynchronous;
+   * given bytes or a string it returns the `Email` directly, since parsing
+   * itself is synchronous.
+   *
+   * Tolerant and best-effort: any line endings, 8-bit content and malformed
+   * structure are handled, and `undefined` comes back only when the input has
+   * no headers at all.
    *
    * Options: `maxBytes` rejects oversized messages with `EmailTooLargeError`,
    * and `encoding` states how to turn string input into bytes (default
-   * `'latin1'`, which is byte-preserving). Passing a `Uint8Array` is
-   * unambiguous and is the recommended path.
-   */
-  static parse: (rawMessage: Uint8Array | string, options?: ParseOptions) => Email | undefined
-
-  /** Like `parse`, but stops after the headers */
-  static parseHeaders: (rawMessage: Uint8Array | string, options?: ParseOptions) => Email | undefined
-
-  /**
-   * Reads a byte stream to completion, then parses it -- for runtimes that
-   * deliver mail as a stream, such as Cloudflare Workers' `message.raw`.
+   * `'latin1'`, which is byte-preserving). Passing bytes is unambiguous and is
+   * the recommended path.
    *
-   * The stream is buffered before parsing, not consumed incrementally; see
-   * docs/streaming.md for why, and what an incremental parser would take.
-   *
-   * `maxBytes` is enforced while reading and cancels the stream as soon as it
-   * is exceeded, so an oversized message is never fully buffered.
+   * A stream is read to completion before parsing begins -- the parser needs
+   * random access to the whole message. See docs/streaming.md.
    */
-  static parseStream: (input: ByteStream, options?: ParseOptions) => Promise<Email | undefined>
+  static parse: {
+    (input: Uint8Array | string, options?: ParseOptions): Email | undefined
+    (input: ByteStream, options?: ParseOptions): Promise<Email | undefined>
+    (
+      input: Uint8Array | string | ByteStream, options?: ParseOptions
+    ): Email | undefined | Promise<Email | undefined>
+  }
 
-  /** Like `parseStream`, but stops after the headers */
-  static parseStreamHeaders: (input: ByteStream, options?: ParseOptions) => Promise<Email | undefined>
+  /** Like `parse`, but stops at the blank line ending the header block */
+  static parseHeaders: {
+    (input: Uint8Array | string, options?: ParseOptions): Email | undefined
+    (input: ByteStream, options?: ParseOptions): Promise<Email | undefined>
+    (
+      input: Uint8Array | string | ByteStream, options?: ParseOptions
+    ): Email | undefined | Promise<Email | undefined>
+  }
 
   /**
    * Parses a message and validates it against the full RFC5322 grammar,

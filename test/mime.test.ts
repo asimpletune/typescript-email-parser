@@ -438,19 +438,19 @@ describe('stream input', () => {
     })
   }
 
-  test('parseStream matches parse regardless of chunk size', async () => {
+  test('parse of a stream matches parse of bytes, regardless of chunk size', async () => {
     let direct = Email.parse(new Uint8Array(raw))!
 
     for (let chunkSize of [1, 7, 512, 4096, raw.length * 2]) {
-      let streamed = await Email.parseStream(streamOf(raw, chunkSize))
+      let streamed = await Email.parse(streamOf(raw, chunkSize))
       expect(streamed).toBeDefined()
       expect(projectMessage(streamed as Email)).toEqual(projectMessage(direct))
       expect(streamed!.raw_message).toEqual(direct.raw_message)
     }
   })
 
-  test('parseStreamHeaders reads only the headers', async () => {
-    let email = await Email.parseStreamHeaders(streamOf(raw, 64))
+  test('parseHeaders of a stream reads only the headers', async () => {
+    let email = await Email.parseHeaders(streamOf(raw, 64))
     expect(email).toBeDefined()
     expect(email!.parts.length).toEqual(1)
     expect(email!.subject()).toEqual('This is a test email')
