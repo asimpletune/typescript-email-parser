@@ -305,3 +305,37 @@ export let parseAddressDomain = (addr: string): string | undefined => {
   }
   return undefined
 }
+
+/**
+ * Parses a single email address string into its display name, local part, and domain.
+ * Supports formats like `local@domain`, `<local@domain>`, and `Name <local@domain>`.
+ */
+export let parseEmailAddress = (input: string): { name?: string; local: string; domain: string } | undefined => {
+  let s = input.trim()
+  let name: string | undefined
+  let addr: string
+
+  // Handle angle-bracket forms: <addr> or Name <addr>
+  let ltIdx = s.indexOf('<')
+  if (ltIdx !== -1) {
+    let gtIdx = s.indexOf('>', ltIdx + 1)
+    if (gtIdx !== -1) {
+      addr = s.substring(ltIdx + 1, gtIdx).trim()
+      let prefix = s.substring(0, ltIdx).trim()
+      if (prefix.length > 0) name = prefix
+    } else {
+      addr = s
+    }
+  } else {
+    addr = s
+  }
+
+  let atIdx = addr.indexOf('@')
+  if (atIdx <= 0 || atIdx >= addr.length - 1) return undefined
+
+  return {
+    name,
+    local: addr.substring(0, atIdx),
+    domain: addr.substring(atIdx + 1),
+  }
+}
